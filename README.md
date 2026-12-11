@@ -47,7 +47,7 @@ layer has since been built on top of the engine:
   official documents.
 - **Real evaluation numbers:** n=127, accuracy=1.0, macro F1=0.75 (four-class:
   Applicable, Not applicable, Indeterminate, Conflict).
-- **264 automated tests** across 13 test files, all passing; `ruff` clean.
+- **405 automated tests** across 14 test files, all passing; `ruff` clean.
 - **Circularity caveat:** the 100% accuracy reflects internal consistency, not
   proven real-world correctness — the benchmark's expected outcomes were derived
   from the same resolver being evaluated. Breaking this circularity (independent
@@ -95,7 +95,7 @@ Requirements: Python 3.11+ and Git. For the data-foundation increment, no databa
 ### Windows PowerShell
 
 ```powershell
-git clone https://github.com/ArYa-n0104/RBI.git
+git clone https://github.com/aayushi-29/RBI.git
 cd RBI
 py -3.11 -m venv .venv
 .\.venv\Scripts\Activate.ps1
@@ -117,7 +117,7 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 ### macOS / Linux
 
 ```bash
-git clone https://github.com/ArYa-n0104/RBI.git
+git clone https://github.com/aayushi-29/RBI.git
 cd RBI
 python3 -m venv .venv
 source .venv/bin/activate
