@@ -371,3 +371,25 @@ def test_checklist_accepts_well_typed_and_not_sure_answers(client):
         "reference_date": "2026-01-15",
     })
     assert response.status_code == 200
+
+
+def test_obligations_list_includes_earlier_clauses_for_moved_rules(client: TestClient) -> None:
+    """The FC-GPR rule moved from FEMA 20(R)/2017 to FEMA 395/2019, so both clauses are listed."""
+    response = client.get("/api/v1/obligations")
+    assert response.status_code == 200
+    items = {item["obligation_id"]: item for item in response.json()["items"]}
+    fema = items["RBI-FEMA-FCGPR-REPORTING-TIMELINE"]
+    assert fema["clause_id"] == "regulation-4(1)"
+    assert fema["earlier_clauses"] == [{
+        "clause_id": "regulation-13.1(2)",
+        "instrument_id": "RBI-FEMA-20R-2017",
+        "instrument_title": fema["earlier_clauses"][0]["instrument_title"],
+        "effective_from": "2017-11-07",
+        "effective_to": "2019-10-17",
+        "verification_status": fema["earlier_clauses"][0]["verification_status"],
+    }]
+    assert "FEMA 20(R)/2017" in fema["earlier_clauses"][0]["instrument_title"]
+    # A rule that never changed clause lists nothing earlier.
+    assert all(item["earlier_clauses"] == [] for key, item in items.items() if key != "RBI-FEMA-FCGPR-REPORTING-TIMELINE")
+    earlier = client.get("/api/v1/clause/regulation-13.1(2)")
+    assert earlier.status_code == 200

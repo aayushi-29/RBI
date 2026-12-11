@@ -194,6 +194,30 @@ def _reject_bad_profile(profile: dict[str, Any], registry: Any) -> None:
         )
 
 
+def _earlier_clauses(records: list[dict[str, Any]], latest: dict[str, Any]) -> list[dict[str, Any]]:
+    """Clauses that older versions of a rule sat under, when they differ from the newest one.
+
+    A rule can move between instruments (FC-GPR moved from FEMA 20(R)/2017 to
+    FEMA 395/2019), so the clause explorer needs every clause, not only the newest.
+    """
+    seen = {latest.get("clause_id")}
+    found: list[dict[str, Any]] = []
+    for item in sorted(records, key=lambda record: str(record.get("effective_from", "")), reverse=True):
+        clause_id = item.get("clause_id")
+        if not clause_id or clause_id in seen:
+            continue
+        seen.add(clause_id)
+        found.append({
+            "clause_id": clause_id,
+            "instrument_id": item.get("instrument_id"),
+            "instrument_title": item.get("instrument_title"),
+            "effective_from": item.get("effective_from"),
+            "effective_to": item.get("effective_to"),
+            "verification_status": item.get("verification_status"),
+        })
+    return found
+
+
 def _decisive_facts(record: dict[str, Any]) -> list[str]:
     """Every fact a rule's conditions, exemptions or dependencies test, in order."""
     found: list[str] = []
@@ -399,6 +423,7 @@ def create_app(
                 "clause_summary": latest.get("clause_summary"),
                 "version_count": len(records),
                 "verification_status": latest.get("verification_status"),
+                "earlier_clauses": _earlier_clauses(records, latest),
             })
         return {"count": len(rows), "items": rows}
 

@@ -744,3 +744,13 @@ D-001 and D-003 are decided as above. D-002 and D-004 are preserved as drafting/
 - **4. The API accepted answers of the wrong type.** A text "yes" for a yes/no fact was compared as given and counted as no. `/api/v1/checklist` and `/api/v1/query` now reject, with a 422 that names each fact, a yes/no answer that is not `true`/`false`, a number that is not a finite number, and a choice that is not one of the listed values. `null` still means "not sure", and keys outside the registry are still ignored. The app's own controls always sent the right types, so the app itself was not affected.
 - **Tests:** new tests cover the `not_in_force` group, the early-date metadata, the fact count in `/api/v1/health`, and the type checks; each fails on the old code.
 
+## D-035: reasoning console fields all feed rules; clause explorer shows earlier clauses (2026-12-11)
+
+- **Why:** while writing test examples for each page on 11 December 2026, three console fields turned out to change nothing, and the 2017 FEMA clause could not be opened. The project owner asked for both to be fixed.
+- **Reasoning console:**
+  - **Entity description (free text) removed.** No rule reads it and the resolver has no way to turn free text into a fact, so typing in it never changed a result.
+  - **"RBI NBFC layer" replaced with two questions:** "Is it an NBFC?" (`is_nbfc`) and "Does the NBFC deal directly with customers?" (`nbfc_has_customer_interface`). No rule in the catalogue tests the scale-based layer (base, middle, upper, top), so the old select had no effect; the two new questions are the facts the NBFC rule actually uses (D-033).
+  - **Market-cap rank now counts:** a whole-number rank from 1 to 2000 sets `is_top_2000_listed_entity` to true, and a larger rank sets it to false (answering "No" to "Listed company?" always sets it to false, because regulation 17(1)(c) tests only this fact), which is what SEBI LODR regulation 17(1)(c) and the related rules test. Before, the rank was sent under a key no rule read.
+- **Clause explorer:** `/api/v1/obligations` now returns `earlier_clauses` for a rule whose older versions sat under a different clause. The explorer shows each as its own card, labelled "Earlier version, 7 Nov 2017 to 17 Oct 2019" for FEMA 20(R)/2017 regulation 13.1(2), and clicking it opens that clause's version history. The "catalog record(s)" count still counts rules (63).
+- **Not changed:** resolver outcomes, the benchmark, the catalogue and the fact registry.
+- **Tests:** a new API test checks that the FC-GPR rule lists regulation 13.1(2) as an earlier clause and that no other rule lists one; it fails on the old code. The console change is frontend only and is checked by the TypeScript build.

@@ -22,21 +22,89 @@ type View = "checklist" | "query" | "clauses" | "benchmark" | "llm-crosscheck";
 type TriState = "unknown" | "true" | "false";
 const INITIAL_REFERENCE_DATE = "2025-07-01";
 
+/** Top-2000 cut-off used by SEBI LODR regulation 17(1)(c) and the related rules. */
+const TOP_LISTED_CUTOFF = 2000;
+
+function triToFact(profile: Record<string, unknown>, key: string, value: TriState) {
+  if (value !== "unknown") profile[key] = value === "true";
+}
+
+interface ClauseEntry {
+  key: string;
+  obligationId: string;
+  clauseId: string | null;
+  regulator: string | null;
+  instrumentTitle: string;
+  verificationStatus?: string | null;
+  earlierLabel: string | null;
+  searchText: string;
+}
+
+function formatShortDate(value?: string | null): string {
+  if (!value) return "";
+  const parsed = new Date(`${value}T00:00:00`);
+  if (Number.isNaN(parsed.getTime())) return value;
+  return parsed.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+}
+
+/** One card per clause: the newest clause of each rule, plus any older clause the rule used to sit under. */
+function toClauseEntries(obligations: ObligationSummary[]): ClauseEntry[] {
+  const entries: ClauseEntry[] = [];
+  for (const item of obligations) {
+    const base = [item.obligation_id, item.regulator ?? "", item.clause_summary ?? ""];
+    entries.push({
+      key: `${item.obligation_id}|${item.clause_id ?? ""}`,
+      obligationId: item.obligation_id,
+      clauseId: item.clause_id ?? null,
+      regulator: item.regulator ?? null,
+      instrumentTitle: item.instrument_title ?? item.instrument_id ?? "",
+      verificationStatus: item.verification_status,
+      earlierLabel: null,
+      searchText: [...base, item.instrument_title ?? "", item.instrument_id ?? "", item.clause_id ?? ""].join(" ").toLowerCase(),
+    });
+    for (const earlier of item.earlier_clauses ?? []) {
+      const range = earlier.effective_to
+        ? `${formatShortDate(earlier.effective_from)} to ${formatShortDate(earlier.effective_to)}`
+        : `from ${formatShortDate(earlier.effective_from)}`;
+      const label = `Earlier version, ${range}`;
+      entries.push({
+        key: `${item.obligation_id}|${earlier.clause_id}`,
+        obligationId: item.obligation_id,
+        clauseId: earlier.clause_id,
+        regulator: item.regulator ?? null,
+        instrumentTitle: earlier.instrument_title ?? earlier.instrument_id ?? "",
+        verificationStatus: earlier.verification_status,
+        earlierLabel: label,
+        searchText: [...base, earlier.instrument_title ?? "", earlier.instrument_id ?? "", earlier.clause_id,
+          earlier.effective_from ?? "", earlier.effective_to ?? "", label].join(" ").toLowerCase(),
+      });
+    }
+  }
+  return entries;
+}
+
+/**
+ * Turn the console's answers into resolver facts. Every field here sets a fact
+ * that at least one rule in the catalogue tests; nothing is sent that no rule reads.
+ */
 function toProfile(
-  entityType: string,
   rbiRegulated: TriState,
+  isNbfc: TriState,
+  nbfcCustomerInterface: TriState,
   isListed: TriState,
-  layer: string,
   marketCapRank: string,
 ): Record<string, unknown> {
   const profile: Record<string, unknown> = {};
-  if (entityType.trim()) profile.entity_type = entityType.trim();
-  if (rbiRegulated !== "unknown") profile.is_rbi_regulated_entity = rbiRegulated === "true";
-  if (isListed !== "unknown") profile.is_listed_entity = isListed === "true";
-  if (layer !== "unknown") profile.entity = { layer };
-  if (marketCapRank.trim()) {
+  triToFact(profile, "is_rbi_regulated_entity", rbiRegulated);
+  triToFact(profile, "is_nbfc", isNbfc);
+  triToFact(profile, "nbfc_has_customer_interface", nbfcCustomerInterface);
+  triToFact(profile, "is_listed_entity", isListed);
+  if (isListed === "false") {
+    // An unlisted company cannot be a top-2000 listed company, whatever rank was typed.
+    profile.is_top_2000_listed_entity = false;
+  } else if (marketCapRank.trim()) {
     const rank = Number(marketCapRank);
-    if (Number.isFinite(rank) && rank > 0) profile.market_cap_rank = rank;
+    if (Number.isInteger(rank) && rank > 0) profile.is_top_2000_listed_entity = rank <= TOP_LISTED_CUTOFF;
   }
   return profile;
 }
@@ -140,10 +208,10 @@ export default function App() {
   const [obligations, setObligations] = useState<ObligationSummary[]>([]);
   const [query, setQuery] = useState("Does the RBI KYC customer notice obligation apply?");
   const [referenceDate, setReferenceDate] = useState(INITIAL_REFERENCE_DATE);
-  const [entityType, setEntityType] = useState("RBI-regulated financial entity");
   const [rbiRegulated, setRbiRegulated] = useState<TriState>("true");
   const [isListed, setIsListed] = useState<TriState>("unknown");
-  const [layer, setLayer] = useState("unknown");
+  const [isNbfc, setIsNbfc] = useState<TriState>("unknown");
+  const [nbfcCustomerInterface, setNbfcCustomerInterface] = useState<TriState>("unknown");
   const [marketCapRank, setMarketCapRank] = useState("");
   const [queryResult, setQueryResult] = useState<QueryResponse | null>(null);
   const [selectedClause, setSelectedClause] = useState<ClauseHistoryResponse | null>(null);
@@ -174,20 +242,12 @@ export default function App() {
     };
   }, []);
 
+  const clauseEntries = useMemo(() => toClauseEntries(obligations), [obligations]);
   const filteredObligations = useMemo(() => {
     const needle = clauseFilter.trim().toLowerCase();
-    if (!needle) return obligations;
-    return obligations.filter((item) =>
-      [
-        item.obligation_id,
-        item.instrument_title ?? "",
-        item.instrument_id ?? "",
-        item.regulator ?? "",
-        item.clause_id ?? "",
-        item.clause_summary ?? "",
-      ].join(" ").toLowerCase().includes(needle),
-    );
-  }, [clauseFilter, obligations]);
+    if (!needle) return clauseEntries;
+    return clauseEntries.filter((entry) => entry.searchText.includes(needle));
+  }, [clauseFilter, clauseEntries]);
 
   async function handleQuery(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -198,7 +258,7 @@ export default function App() {
       const result = await runQuery({
         query,
         reference_date: referenceDate,
-        entity_profile: toProfile(entityType, rbiRegulated, isListed, layer, marketCapRank),
+        entity_profile: toProfile(rbiRegulated, isNbfc, nbfcCustomerInterface, isListed, marketCapRank),
       });
       setQueryResult(result);
     } catch (error) {
@@ -372,26 +432,27 @@ export default function App() {
                 />
                 <div className="form-divider" />
                 <div className="section-label">ENTITY PROFILE</div>
-                <label className="field-label" htmlFor="entity-type">Entity description</label>
-                <input
-                  id="entity-type"
-                  value={entityType}
-                  onChange={(event) => setEntityType(event.target.value)}
-                  placeholder="e.g. NBFC, listed company, bank"
-                />
                 <label className="field-label" htmlFor="rbi-regulated">RBI-regulated entity?</label>
                 <select id="rbi-regulated" value={rbiRegulated} onChange={(event) => setRbiRegulated(event.target.value as TriState)}>
                   <option value="unknown">Not specified</option>
                   <option value="true">Yes</option>
                   <option value="false">No</option>
                 </select>
-                <label className="field-label" htmlFor="entity-layer">RBI NBFC layer (if relevant)</label>
-                <select id="entity-layer" value={layer} onChange={(event) => setLayer(event.target.value)}>
+                <label className="field-label" htmlFor="is-nbfc">Is it an NBFC?</label>
+                <select id="is-nbfc" value={isNbfc} onChange={(event) => setIsNbfc(event.target.value as TriState)}>
                   <option value="unknown">Not specified</option>
-                  <option value="base">Base layer</option>
-                  <option value="middle">Middle layer</option>
-                  <option value="upper">Upper layer</option>
-                  <option value="top">Top layer</option>
+                  <option value="true">Yes</option>
+                  <option value="false">No</option>
+                </select>
+                <label className="field-label" htmlFor="nbfc-customer-interface">Does the NBFC deal directly with customers?</label>
+                <select
+                  id="nbfc-customer-interface"
+                  value={nbfcCustomerInterface}
+                  onChange={(event) => setNbfcCustomerInterface(event.target.value as TriState)}
+                >
+                  <option value="unknown">Not specified</option>
+                  <option value="true">Yes</option>
+                  <option value="false">No</option>
                 </select>
                 <label className="field-label" htmlFor="is-listed">SEBI-listed entity?</label>
                 <select id="is-listed" value={isListed} onChange={(event) => setIsListed(event.target.value as TriState)}>
@@ -399,7 +460,9 @@ export default function App() {
                   <option value="true">Yes</option>
                   <option value="false">No</option>
                 </select>
-                <label className="field-label" htmlFor="market-cap-rank">Market-cap rank (if relevant)</label>
+                <label className="field-label" htmlFor="market-cap-rank">
+                  Market-cap rank (1 to 2000 counts as a top-2000 listed company)
+                </label>
                 <input
                   id="market-cap-rank"
                   type="number"
@@ -484,16 +547,17 @@ export default function App() {
                 />
                 {filteredObligations.length === 0 ? (
                   <p className="muted">No records match that search.</p>
-                ) : filteredObligations.map((item) => (
+                ) : filteredObligations.map((entry) => (
                   <button
-                    className={selectedClause?.clause_id === item.clause_id ? "clause-list-item selected" : "clause-list-item"}
-                    key={item.obligation_id}
-                    onClick={() => item.clause_id && openClause(item.clause_id)}
+                    className={selectedClause?.clause_id === entry.clauseId ? "clause-list-item selected" : "clause-list-item"}
+                    key={entry.key}
+                    onClick={() => entry.clauseId && openClause(entry.clauseId)}
                   >
-                    <span className="clause-regulator">{item.regulator ?? "REG"}</span>
-                    <strong>{item.clause_id ?? item.obligation_id}</strong>
-                    <span>{item.instrument_title ?? item.instrument_id}</span>
-                    <small>{shortVerification(item.verification_status)}</small>
+                    <span className="clause-regulator">{entry.regulator ?? "REG"}</span>
+                    <strong>{entry.clauseId ?? entry.obligationId}</strong>
+                    <span>{entry.instrumentTitle}</span>
+                    {entry.earlierLabel && <small>{entry.earlierLabel}</small>}
+                    <small>{shortVerification(entry.verificationStatus)}</small>
                   </button>
                 ))}
               </div>

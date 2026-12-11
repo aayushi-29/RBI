@@ -25,6 +25,17 @@ export interface ObligationSummary {
   clause_summary?: string | null;
   version_count: number;
   verification_status?: string | null;
+  /** Clauses that older versions of this rule sat under, when the rule moved between instruments. */
+  earlier_clauses?: EarlierClause[];
+}
+
+export interface EarlierClause {
+  clause_id: string;
+  instrument_id?: string | null;
+  instrument_title?: string | null;
+  effective_from?: string | null;
+  effective_to?: string | null;
+  verification_status?: string | null;
 }
 
 export interface EvidenceRecord {

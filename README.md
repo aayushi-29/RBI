@@ -47,7 +47,7 @@ layer has since been built on top of the engine:
   official documents.
 - **Real evaluation numbers:** n=127, accuracy=1.0, macro F1=0.75 (four-class:
   Applicable, Not applicable, Indeterminate, Conflict).
-- **263 automated tests** across 13 test files, all passing; `ruff` clean.
+- **264 automated tests** across 13 test files, all passing; `ruff` clean.
 - **Circularity caveat:** the 100% accuracy reflects internal consistency, not
   proven real-world correctness — the benchmark's expected outcomes were derived
   from the same resolver being evaluated. Breaking this circularity (independent
@@ -175,6 +175,8 @@ npm run dev
 Open http://localhost:5173. Vite proxies `/api` and `/health` to the backend on port 8000. Use Node.js 22 for the frontend toolchain.
 
 The UI opens on **Check my rules**, the guided flow for someone who does not know the rule book. The other tabs are the reasoning console, clause/version explorer, gold-only benchmark dashboard and AI cross-check. All 63 obligations are `gold_verified` (see D-029, D-031 and D-033) and the benchmark dashboard shows real evaluation results (n=127, accuracy=1.0, macro F1=0.75).
+
+In the reasoning console, every profile field feeds a fact that some rule tests: RBI-regulated, "Is it an NBFC?", "Does the NBFC deal directly with customers?", listed company, and market-cap rank (a rank of 1 to 2000 sets `is_top_2000_listed_entity`). The clause explorer lists one card per clause, so a rule that moved between instruments, such as the FC-GPR rule (FEMA 20(R)/2017 regulation 13.1(2), then FEMA 395/2019 regulation 4(1)), shows its earlier clause as a separate card labelled with its dates (see D-035).
 
 ### Check my rules (guided flow)
 
