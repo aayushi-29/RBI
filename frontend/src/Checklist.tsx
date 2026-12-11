@@ -90,7 +90,7 @@ function verdict(row: Row, referenceDate: string): { label: string; tone: string
   }
   if (row.bucket === "need_more_info") {
     return {
-      label: "Depends on your answer",
+      label: "Need more info",
       tone: "unknown",
       text: "One fact is still unknown. Answer the question below and the result will update.",
     };
@@ -113,7 +113,7 @@ function verdict(row: Row, referenceDate: string): { label: string; tone: string
     };
   }
   return {
-    label: "Does not apply to you",
+    label: "Doesn't apply to you",
     tone: "no",
     text: "Your answers rule it out, or an exemption covers your case.",
   };
@@ -463,8 +463,8 @@ function CircularBrowser({ rows, onOpen }: { rows: Row[]; onOpen: (id: string) =
         );
       })}
       <p className="form-footnote cl-legend">
-        <span className="cl-dot applies" /> applies to you <span className="cl-dot unknown" /> depends on an
-        answer <span className="cl-dot no" /> does not apply
+        <span className="cl-dot applies" /> applies to you <span className="cl-dot unknown" /> need more
+        info <span className="cl-dot no" /> doesn't apply
       </p>
     </div>
   );

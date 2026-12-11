@@ -640,3 +640,54 @@ input:focus, select:focus, textarea:focus { outline: 2px solid rgba(196, 173, 22
   .cl-rule-index button { flex-wrap: wrap; }
   .cl-rule-index-clause { min-width: 0; }
 }
+
+/* Reasoning console: plain-language result cards. The answer comes first; codes sit behind Details. */
+.example-questions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: -8px 0 10px; }
+.example-questions .cl-chip { padding: 5px 11px; font-size: 12.5px; }
+.field-hint-inline { color: var(--muted); font-size: 12px; margin-right: 2px; }
+.extra-answers { display: flex; flex-direction: column; gap: 10px; margin: 0 0 18px; }
+.extra-answers .section-label { margin-bottom: 0; }
+.form-footnote.flush { margin-top: 0; }
+.updating-inline { color: var(--muted); font-size: 14px; font-weight: 500; }
+
+.result-cards { display: flex; flex-direction: column; gap: 12px; transition: opacity .15s; }
+.result-cards.updating { opacity: .6; }
+.result-card {
+  position: relative; padding: 16px 18px 14px 20px; border-radius: 18px; display: flex; flex-direction: column; gap: 6px;
+  background: var(--soft-bg); border: 1px solid var(--edge-soft); box-shadow: var(--soft-shadow);
+}
+.result-card::before {
+  content: ""; position: absolute; left: 0; top: 14px; bottom: 14px; width: 3px; border-radius: 0 3px 3px 0;
+  background: var(--muted); opacity: .7;
+}
+.result-card.applicable::before { background: var(--sage); }
+.result-card.indeterminate::before { background: var(--gold); }
+.result-card.not-applicable::before { background: var(--slate); }
+.result-card.conflict::before { background: var(--coral); }
+.result-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.result-card-ref { color: var(--champagne); font-size: 12px; font-weight: 600; letter-spacing: .02em; }
+.result-card-title { margin: 2px 0 0; color: var(--ink); font-size: 14.5px; font-weight: 600; line-height: 1.5; }
+.result-card-reason { margin: 0; color: var(--muted); font-size: 13.5px; line-height: 1.55; }
+.result-card-caution { margin: 0; color: #ecd7b0; font-size: 12.5px; line-height: 1.5; }
+.result-card-questions {
+  display: flex; flex-direction: column; gap: 10px; margin-top: 6px; padding: 12px 14px; border-radius: 14px;
+  background: rgba(226, 181, 111, .06); border: 1px solid rgba(226, 181, 111, .18);
+}
+.fact-question { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.fact-question p { flex: 1 1 260px; margin: 0; color: var(--ink); font-size: 13.5px; line-height: 1.5; }
+.fact-question-controls { display: flex; align-items: center; gap: 10px; }
+.fact-number { display: flex; align-items: center; gap: 8px; margin: 0; }
+.fact-number input { width: 160px; margin: 0; padding: 7px 10px; }
+.fact-number .cl-chip:disabled, .cl-chips .cl-chip:disabled { opacity: .5; cursor: default; }
+.extra-answers .fact-question p { flex-basis: 100%; font-size: 13px; color: var(--muted); }
+.result-card-toggle { align-self: flex-start; margin-top: 4px; }
+.result-card-details { display: flex; flex-direction: column; gap: 10px; margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--line); }
+.detail-list { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; font-size: 12.5px; }
+.detail-list > div { display: contents; }
+.detail-list dt { color: var(--muted); }
+.detail-list dd { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
+
+.run-info { color: var(--muted); font-size: 12.5px; }
+.run-info summary { cursor: pointer; font-weight: 600; color: var(--muted); }
+.run-info summary:hover { color: var(--ink); }
+.run-info .detail-list { margin-top: 10px; }

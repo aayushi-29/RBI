@@ -3,6 +3,7 @@ import Checklist from "./Checklist";
 import {
   getClause,
   getHealth,
+  listFacts,
   listObligations,
   runBenchmark,
   runLlmCrossCheck,
@@ -12,16 +13,30 @@ import type {
   BenchmarkResponse,
   ClauseHistoryResponse,
   EvidenceRecord,
+  FactDefinition,
   HealthResponse,
   LlmCrossCheckResponse,
   ObligationSummary,
   QueryResponse,
   Resolution,
 } from "./types";
+import { clauseLabel, firstVersion, missingFactsOf, plainOutcome, plainReason, type PlainTone } from "./plain";
 
 type View = "checklist" | "query" | "clauses" | "benchmark" | "llm-crosscheck";
 type TriState = "unknown" | "true" | "false";
 const INITIAL_REFERENCE_DATE = "2025-07-01";
+
+/** Starter questions for the console. The console finds rules by matching words, so these use the rules' own words. */
+const EXAMPLE_QUESTIONS: Array<{ label: string; text: string }> = [
+  { label: "KYC customer notice", text: "Does the RBI KYC customer notice obligation apply?" },
+  { label: "NBFC loan application acknowledgement", text: "NBFC loan application acknowledgement" },
+  { label: "Board composition, woman director", text: "board composition woman director" },
+  { label: "FC-GPR reporting", text: "Form FC-GPR reporting of shares issued to a foreign investor" },
+  { label: "Walk-in cash transaction", text: "walk-in customer cash transaction" },
+];
+
+/** Console fields that already have their own toggle; a card answer for one of these moves the toggle. */
+const FORM_FACT_KEYS = ["is_rbi_regulated_entity", "is_nbfc", "nbfc_has_customer_interface", "is_listed_entity"] as const;
 
 /** Top-2000 cut-off used by SEBI LODR regulation 17(1)(c) and the related rules. */
 const TOP_LISTED_CUTOFF = 2000;
@@ -116,19 +131,12 @@ function shortVerification(value: string | null | undefined): string {
   return value.replaceAll("_", " ");
 }
 
-function outcomeClass(outcome: Resolution["outcome"]): string {
-  if (!outcome) return "dropped";
-  if (outcome === "Applicable") return "applicable";
-  if (outcome === "Not applicable") return "not-applicable";
-  if (outcome === "Indeterminate") return "indeterminate";
-  return "conflict";
-}
-
-function OutcomeBadge({ outcome }: { outcome: Resolution["outcome"] }) {
+function OutcomeBadge({ result }: { result: Pick<Resolution, "outcome" | "version_id"> }) {
+  const plain = plainOutcome(result);
   return (
-    <span className={`outcome-badge ${outcomeClass(outcome)}`}>
+    <span className={`outcome-badge ${plain.tone}`}>
       <span className="outcome-dot" aria-hidden="true" />
-      {outcome ?? "Dropped by temporal policy"}
+      {plain.label}
     </span>
   );
 }
@@ -298,7 +306,7 @@ function EvidenceTable({ result }: { result: Resolution }) {
           {dependencies.map((dependency, index) => (
             <div key={`${dependency.obligation_id}-${index}`} className="dependency-row">
               <span>{dependency.obligation_id}</span>
-              <OutcomeBadge outcome={dependency.outcome} />
+              <OutcomeBadge result={dependency} />
               <span className="muted">{dependency.reason}</span>
             </div>
           ))}
@@ -317,88 +325,224 @@ function EvidenceTable({ result }: { result: Resolution }) {
   );
 }
 
-function ResultsTable({ results }: { results: Resolution[] }) {
-  const [openIndex, setOpenIndex] = useState<number | null>(null);
-  const open = openIndex === null ? null : results[openIndex] ?? null;
+type AnswerValue = boolean | number | string;
+
+/** One missing fact as a plain question: Yes / No, a list of choices, or a number box. */
+function FactQuestion({
+  fact,
+  value,
+  onAnswer,
+  onClear,
+  disabled,
+}: {
+  fact: FactDefinition;
+  value?: AnswerValue;
+  onAnswer: (value: AnswerValue) => void;
+  onClear?: () => void;
+  disabled?: boolean;
+}) {
+  const [draft, setDraft] = useState(typeof value === "number" ? String(value) : "");
+  const options: Array<{ label: string; value: AnswerValue }> =
+    fact.type === "boolean"
+      ? [{ label: "Yes", value: true }, { label: "No", value: false }]
+      : fact.type === "enum"
+        ? (fact.values ?? []).map((option) => ({ label: option, value: option }))
+        : [];
+  const parsed = Number(draft.trim());
+  const numberOk = draft.trim() !== "" && Number.isFinite(parsed);
   return (
-    <>
-      <div className="table-scroll glass-soft results-table-wrap">
-        <table className="data-table results-table">
-          <thead>
-            <tr>
-              <th scope="col">Rule and clause</th>
-              <th scope="col">Outcome</th>
-              <th scope="col">Reason</th>
-              <th scope="col">Facts needed</th>
-              <th scope="col">Source evidence</th>
-            </tr>
-          </thead>
-          <tbody>
-            {results.map((result, index) => {
-              const sources = result.evidence.filter((item) => typeof item.source_url === "string");
-              const unverified = result.evidence.some(
-                (item) => item.verification_status && item.verification_status !== "gold_verified",
-              );
-              return (
-                <tr key={`${result.obligation_id}-${index}`} className={openIndex === index ? "open" : undefined}>
-                  <th scope="row">
-                    <span className="cell-id">{result.obligation_id}</span>
-                    <span className="cell-title">{result.clause_id || "Clause not selected"}</span>
-                    {result.version_id && <span className="cell-id">Version {result.version_id}</span>}
-                  </th>
-                  <td><OutcomeBadge outcome={result.outcome} /></td>
-                  <td className="wrap-cell">
-                    {result.reason}
-                    {unverified && (
-                      <span className="draft-warning">
-                        <strong>Source verification note:</strong> This record is not a gold-verified
-                        benchmark item. Confirm its amendment lineage and adjudication status before relying on it.
-                      </span>
-                    )}
-                  </td>
-                  <td>
-                    {result.missing_facts && result.missing_facts.length > 0 ? (
-                      <div className="tag-stack">
-                        {result.missing_facts.map((fact) => (
-                          <span className="fact-tag" key={fact}>{fact}</span>
-                        ))}
-                      </div>
-                    ) : <span className="muted">None</span>}
-                  </td>
-                  <td>
-                    <div className="source-stack">
-                      {sources.map((item, sourceIndex) => (
-                        <a
-                          key={`${String(item.source_url)}-${sourceIndex}`}
-                          href={String(item.source_url)}
-                          target="_blank"
-                          rel="noreferrer"
-                        >
-                          {String(item.clause_id || item.version_id || "Open official source")}
-                        </a>
-                      ))}
-                      {typeof result.retrieval_score === "number" && (
-                        <span className="muted">Lexical match score {result.retrieval_score}</span>
-                      )}
-                      <button
-                        className="text-button"
-                        type="button"
-                        aria-expanded={openIndex === index}
-                        onClick={() => setOpenIndex(openIndex === index ? null : index)}
-                      >
-                        {openIndex === index ? "Hide evidence chain" : `Inspect evidence chain (${result.evidence.length})`}
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+    <div className="fact-question">
+      <p>{fact.question}</p>
+      <div className="fact-question-controls">
+        {fact.type === "number" ? (
+          <div className="fact-number">
+            <input
+              type="number"
+              inputMode="decimal"
+              min={fact.min}
+              max={fact.max}
+              value={draft}
+              aria-label={fact.question}
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={(event) => {
+                // Enter uses the number here instead of sending the console form around it.
+                if (event.key !== "Enter") return;
+                event.preventDefault();
+                if (numberOk && !disabled) onAnswer(parsed);
+              }}
+              placeholder={fact.unit ? `In ${fact.unit}` : "Type a number"}
+            />
+            <button
+              type="button"
+              className="cl-chip"
+              disabled={disabled || !numberOk}
+              onClick={() => onAnswer(parsed)}
+            >
+              {value === undefined ? "Use this" : "Update"}
+            </button>
+          </div>
+        ) : (
+          <div className="cl-chips" role="group" aria-label={fact.question}>
+            {options.map((option) => (
+              <button
+                key={String(option.value)}
+                type="button"
+                disabled={disabled}
+                className={value === option.value ? "cl-chip active" : "cl-chip"}
+                onClick={() => onAnswer(option.value)}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+        )}
+        {onClear && (
+          <button type="button" className="text-button" onClick={onClear} disabled={disabled}>
+            Forget
+          </button>
+        )}
       </div>
-      {open && <EvidenceTable key={openIndex} result={open} />}
-    </>
+    </div>
   );
+}
+
+/** One rule's result: the plain answer first, everything technical behind Details. */
+function ResultCard({
+  result,
+  catalogEntry,
+  facts,
+  onAnswer,
+  updating,
+}: {
+  result: Resolution;
+  catalogEntry?: ObligationSummary;
+  facts: Map<string, FactDefinition>;
+  onAnswer: (key: string, value: AnswerValue) => void;
+  updating: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const plain = plainOutcome(result);
+  const version = firstVersion(result.evidence);
+  const clause = result.clause_id ?? (typeof version?.clause_id === "string" ? version.clause_id : null);
+  const missing = result.outcome === "Indeterminate" ? missingFactsOf(result) : [];
+  const questions = missing.map((key) => facts.get(key)).filter((fact): fact is FactDefinition => Boolean(fact));
+  const sources = result.evidence.filter((item) => typeof item.source_url === "string");
+  const unverified = result.evidence.some(
+    (item) => item.verification_status && item.verification_status !== "gold_verified",
+  );
+  return (
+    <article className={`result-card ${plain.tone}`}>
+      <div className="result-card-head">
+        <OutcomeBadge result={result} />
+        <span className="result-card-ref">
+          {[catalogEntry?.regulator, clauseLabel(clause)].filter(Boolean).join(" · ")}
+        </span>
+      </div>
+      <p className="result-card-title">{catalogEntry?.clause_summary ?? result.obligation_id}</p>
+      <p className="result-card-reason">{plainReason(result)}</p>
+      {unverified && (
+        <p className="result-card-caution">
+          This rule's record hasn't been fully checked yet. Read the official source before relying on it.
+        </p>
+      )}
+      {questions.length > 0 && (
+        <div className="result-card-questions">
+          {questions.map((fact) => (
+            <FactQuestion
+              key={fact.key}
+              fact={fact}
+              disabled={updating}
+              onAnswer={(value) => onAnswer(fact.key, value)}
+            />
+          ))}
+        </div>
+      )}
+      <button
+        type="button"
+        className="text-button result-card-toggle"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        {open ? "Hide details" : "Details"}
+      </button>
+      {open && (
+        <div className="result-card-details">
+          <dl className="detail-list">
+            <div><dt>Rule ID</dt><dd>{result.obligation_id}</dd></div>
+            <div><dt>Version</dt><dd>{result.version_id ?? "None in force on this date"}</dd></div>
+            <div><dt>Clause</dt><dd>{clause ?? "Not recorded"}</dd></div>
+            <div><dt>Resolver outcome</dt><dd>{result.outcome ?? "Dropped by temporal policy"}</dd></div>
+            <div><dt>Resolver reason</dt><dd>{result.reason}</dd></div>
+            {missing.length > 0 && <div><dt>Missing facts</dt><dd>{missing.join(", ")}</dd></div>}
+            {typeof result.retrieval_score === "number" && (
+              <div><dt>Lexical match score</dt><dd>{result.retrieval_score}</dd></div>
+            )}
+            {sources.length > 0 && (
+              <div>
+                <dt>Source evidence</dt>
+                <dd className="source-stack">
+                  {sources.map((item, index) => (
+                    <a key={`${String(item.source_url)}-${index}`} href={String(item.source_url)} target="_blank" rel="noreferrer">
+                      {String(item.clause_id || item.version_id || "Open official source")} ↗
+                    </a>
+                  ))}
+                </dd>
+              </div>
+            )}
+          </dl>
+          {unverified && (
+            <span className="draft-warning">
+              <strong>Source verification note:</strong> This record is not a gold-verified
+              benchmark item. Confirm its amendment lineage and adjudication status before relying on it.
+            </span>
+          )}
+          <EvidenceTable result={result} />
+        </div>
+      )}
+    </article>
+  );
+}
+
+function ResultCards({
+  results,
+  catalog,
+  facts,
+  onAnswer,
+  updating,
+}: {
+  results: Resolution[];
+  catalog: Map<string, ObligationSummary>;
+  facts: Map<string, FactDefinition>;
+  onAnswer: (key: string, value: AnswerValue) => void;
+  updating: boolean;
+}) {
+  return (
+    <div className={updating ? "result-cards updating" : "result-cards"} aria-busy={updating}>
+      {results.map((result) => (
+        <ResultCard
+          key={result.obligation_id}
+          result={result}
+          catalogEntry={catalog.get(result.obligation_id)}
+          facts={facts}
+          onAnswer={onAnswer}
+          updating={updating}
+        />
+      ))}
+    </div>
+  );
+}
+
+/** Counts per plain outcome, in a fixed order, leaving out outcomes with no results. */
+function countPlainOutcomes(results: Resolution[]): Array<{ label: string; tone: PlainTone; count: number }> {
+  const counts = new Map<string, { label: string; tone: PlainTone; count: number }>();
+  for (const result of results) {
+    const plain = plainOutcome(result);
+    const entry = counts.get(plain.label) ?? { ...plain, count: 0 };
+    entry.count += 1;
+    counts.set(plain.label, entry);
+  }
+  const order: PlainTone[] = ["applicable", "indeterminate", "not-applicable", "conflict", "dropped"];
+  return [...counts.values()].sort((a, b) => order.indexOf(a.tone) - order.indexOf(b.tone));
 }
 
 function Metric({ label, value }: { label: string; value: string | number }) {
@@ -432,6 +576,11 @@ export default function App() {
   const [crossCheckLoading, setCrossCheckLoading] = useState(false);
   const [crossCheckError, setCrossCheckError] = useState("");
   const [crossCheck, setCrossCheck] = useState<LlmCrossCheckResponse | null>(null);
+  const [factDefs, setFactDefs] = useState<FactDefinition[]>([]);
+  /** Answers given on result cards. They stay for the session, for every later question, until changed. */
+  const [extraFacts, setExtraFacts] = useState<Record<string, AnswerValue>>({});
+  const [lastRun, setLastRun] = useState<{ query: string; date: string } | null>(null);
+  const [updating, setUpdating] = useState(false);
 
   useEffect(() => {
     let mounted = true;
@@ -445,10 +594,20 @@ export default function App() {
         if (!mounted) return;
         setCatalogError(error instanceof Error ? error.message : "Could not reach TAARR API.");
       });
+    listFacts()
+      .then((response) => {
+        if (mounted) setFactDefs(response.facts);
+      })
+      .catch(() => {
+        // Without the fact list the cards still show results; they just can't ask the questions.
+      });
     return () => {
       mounted = false;
     };
   }, []);
+
+  const factMap = useMemo(() => new Map(factDefs.map((fact) => [fact.key, fact])), [factDefs]);
+  const catalogMap = useMemo(() => new Map(obligations.map((item) => [item.obligation_id, item])), [obligations]);
 
   const clauseEntries = useMemo(() => toClauseEntries(obligations), [obligations]);
   const filteredObligations = useMemo(() => {
@@ -457,23 +616,59 @@ export default function App() {
     return clauseEntries.filter((entry) => entry.searchText.includes(needle));
   }, [clauseFilter, clauseEntries]);
 
-  async function handleQuery(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setLoading(true);
+  function buildProfile(
+    form: { rbi: TriState; nbfc: TriState; nbfcCustomer: TriState; listed: TriState; rank: string },
+    extra: Record<string, AnswerValue>,
+  ): Record<string, unknown> {
+    // The console's own fields win over a card answer for the same fact.
+    return { ...extra, ...toProfile(form.rbi, form.nbfc, form.nbfcCustomer, form.listed, form.rank) };
+  }
+
+  function currentForm() {
+    return { rbi: rbiRegulated, nbfc: isNbfc, nbfcCustomer: nbfcCustomerInterface, listed: isListed, rank: marketCapRank };
+  }
+
+  async function execute(run: { query: string; date: string }, profile: Record<string, unknown>, refresh: boolean) {
+    if (refresh) {
+      setUpdating(true);
+    } else {
+      setLoading(true);
+      setQueryResult(null);
+    }
     setPageError("");
-    setQueryResult(null);
     try {
-      const result = await runQuery({
-        query,
-        reference_date: referenceDate,
-        entity_profile: toProfile(rbiRegulated, isNbfc, nbfcCustomerInterface, isListed, marketCapRank),
-      });
+      const result = await runQuery({ query: run.query, reference_date: run.date, entity_profile: profile });
       setQueryResult(result);
+      setLastRun(run);
     } catch (error) {
       setPageError(error instanceof Error ? error.message : "Query failed.");
     } finally {
       setLoading(false);
+      setUpdating(false);
     }
+  }
+
+  async function handleQuery(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    await execute({ query, date: referenceDate }, buildProfile(currentForm(), extraFacts), false);
+  }
+
+  /** An answer from a result card (or a change to one): store it, then re-run the last question with it. */
+  function answerFact(key: string, value: AnswerValue | undefined) {
+    const form = currentForm();
+    const extra = { ...extraFacts };
+    const tri: TriState = value === undefined ? "unknown" : value ? "true" : "false";
+    if ((FORM_FACT_KEYS as readonly string[]).includes(key)) {
+      if (key === "is_rbi_regulated_entity") { form.rbi = tri; setRbiRegulated(tri); }
+      if (key === "is_nbfc") { form.nbfc = tri; setIsNbfc(tri); }
+      if (key === "nbfc_has_customer_interface") { form.nbfcCustomer = tri; setNbfcCustomerInterface(tri); }
+      if (key === "is_listed_entity") { form.listed = tri; setIsListed(tri); }
+    } else {
+      if (value === undefined) delete extra[key];
+      else extra[key] = value;
+      setExtraFacts(extra);
+    }
+    if (lastRun) void execute(lastRun, buildProfile(form, extra), true);
   }
 
   async function openClause(clauseId: string) {
@@ -602,11 +797,7 @@ export default function App() {
               <div>
                 <div className="eyebrow">OBLIGATION RESOLUTION</div>
                 <h2>Ask a regulatory question</h2>
-                <p>The reference date and supplied entity facts shape the decision.</p>
-              </div>
-              <div className="policy-indicator">
-                <span className={health?.policy_configured ? "status-dot green" : "status-dot amber"} />
-                {health?.policy_configured ? "Policy configured" : "Policy not configured"}
+                <p>Pick a date and say what you know about your organisation. TAARR finds the matching rules and says whether each one applies.</p>
               </div>
             </div>
 
@@ -622,6 +813,20 @@ export default function App() {
                   required
                   maxLength={2000}
                 />
+                <div className="example-questions">
+                  <span className="field-hint-inline">Try an example:</span>
+                  {EXAMPLE_QUESTIONS.map((example) => (
+                    <button
+                      key={example.label}
+                      type="button"
+                      className={query === example.text ? "cl-chip active" : "cl-chip"}
+                      onClick={() => setQuery(example.text)}
+                    >
+                      {example.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="field-hint">TAARR finds rules by matching the words in your question.</p>
                 <label className="field-label" htmlFor="reference-date">Reference date</label>
                 <input
                   id="reference-date"
@@ -631,7 +836,7 @@ export default function App() {
                   required
                 />
                 <div className="form-divider" />
-                <div className="section-label">ENTITY PROFILE</div>
+                <div className="section-label">ABOUT YOUR ORGANISATION</div>
                 <TriToggle name="rbi-regulated" label="RBI-regulated entity?" value={rbiRegulated} onChange={setRbiRegulated} />
                 <TriToggle name="is-nbfc" label="Is it an NBFC?" value={isNbfc} onChange={setIsNbfc} />
                 <TriToggle
@@ -651,38 +856,64 @@ export default function App() {
                   placeholder="Leave blank if unknown"
                 />
                 <p className="field-hint">1 to 2000 counts as a top-2000 listed company.</p>
+                {Object.keys(extraFacts).length > 0 && (
+                  <div className="extra-answers">
+                    <div className="section-label">YOUR OTHER ANSWERS</div>
+                    <p className="form-footnote flush">
+                      You gave these on the results. They count for every question until you change or forget them.
+                    </p>
+                    {Object.entries(extraFacts).map(([key, value]) => {
+                      const fact = factMap.get(key);
+                      if (!fact) return null;
+                      return (
+                        <FactQuestion
+                          key={`${key}-${String(value)}`}
+                          fact={fact}
+                          value={value}
+                          disabled={updating || loading}
+                          onAnswer={(next) => answerFact(key, next)}
+                          onClear={() => answerFact(key, undefined)}
+                        />
+                      );
+                    })}
+                  </div>
+                )}
                 <button className="primary-button" type="submit" disabled={loading || !query.trim() || !referenceDate}>
-                  {loading ? <><span className="spinner" /> Resolving…</> : <>Resolve obligation <span>→</span></>}
+                  {loading ? <><span className="spinner" /> Checking…</> : <>Check the rules <span>→</span></>}
                 </button>
                 <p className="form-footnote">
-                  Missing facts remain unknown. They are not automatically treated as false.
+                  Anything you leave as Not specified stays unknown. TAARR never assumes the answer is No.
                 </p>
               </form>
 
               <div className="results-panel">
                 <div className="results-topline">
                   <div>
-                    <div className="eyebrow">DECISION OUTPUT</div>
-                    <h3>{queryResult ? `${queryResult.outcomes.length} result(s)` : "Results appear here"}</h3>
+                    <div className="eyebrow">WHAT TAARR FOUND</div>
+                    <h3>
+                      {queryResult
+                        ? `${queryResult.outcomes.length} rule${queryResult.outcomes.length === 1 ? "" : "s"} found`
+                        : "Results appear here"}
+                      {updating && <span className="updating-inline"> · updating…</span>}
+                    </h3>
                   </div>
                   {queryResult && (
-                    <dl className="run-summary">
-                      <div><dt>As of</dt><dd>{formatShortDate(queryResult.reference_date)}</dd></div>
-                      <div><dt>Policy</dt><dd>{queryResult.policy.no_version} / {queryResult.policy.missing_facts}</dd></div>
-                      <div><dt>Retrieved</dt><dd>{queryResult.retrieved_count}</dd></div>
-                    </dl>
+                    <span className="date-chip">As of {formatShortDate(queryResult.reference_date)}</span>
                   )}
                 </div>
                 {!queryResult && (
                   <div className="empty-state">
                     <div className="empty-icon">↳</div>
-                    <h3>Evidence first, answer second</h3>
-                    <p>Run a query to see the four-way outcome, relevant clause version, missing facts and provenance.</p>
+                    <h3>Each rule gets a plain answer</h3>
+                    <p>
+                      Ask a question or pick an example. Every rule found shows one of these, with a one-line
+                      reason. When TAARR needs more information, it asks you right on the result.
+                    </p>
                     <div className="outcome-mini-grid">
-                      <span className="mini-applicable">Applicable</span>
-                      <span className="mini-na">Not applicable</span>
-                      <span className="mini-indeterminate">Indeterminate</span>
-                      <span className="mini-conflict">Conflict</span>
+                      <span className="mini-applicable">Applies</span>
+                      <span className="mini-na">Doesn't apply</span>
+                      <span className="mini-indeterminate">Need more info</span>
+                      <span className="mini-conflict">Needs a human decision</span>
                     </div>
                   </div>
                 )}
@@ -690,23 +921,37 @@ export default function App() {
                   <>
                     {queryResult.outcomes.length > 0 && (
                       <div className="outcome-counts">
-                        {(["Applicable", "Not applicable", "Indeterminate", "Conflict"] as const).map((name) => {
-                          const count = queryResult.outcomes.filter((item) => item.outcome === name).length;
-                          if (!count && (name === "Conflict")) return null;
-                          return (
-                            <span key={name} className={`outcome-badge ${outcomeClass(name)}`}>{count} {name}</span>
-                          );
-                        })}
+                        {countPlainOutcomes(queryResult.outcomes).map(({ label, tone, count }) => (
+                          <span key={label} className={`outcome-badge ${tone}`}>{count} {label}</span>
+                        ))}
                       </div>
                     )}
                     {queryResult.outcomes.length === 0 ? (
                       <div className="empty-state compact">
-                        <h3>No matching clause was retrieved</h3>
-                        <p>Try regulator, instrument, clause number or a more specific obligation phrase.</p>
+                        <h3>No matching rule was found</h3>
+                        <p>Try other words, a clause number, or one of the examples under Your question.</p>
                       </div>
                     ) : (
-                      <ResultsTable results={queryResult.outcomes} />
+                      <ResultCards
+                        results={queryResult.outcomes}
+                        catalog={catalogMap}
+                        facts={factMap}
+                        onAnswer={answerFact}
+                        updating={updating}
+                      />
                     )}
+                    <details className="run-info">
+                      <summary>About this run</summary>
+                      <dl className="detail-list">
+                        <div><dt>Rules searched</dt><dd>{queryResult.retrieved_count}</dd></div>
+                        <div><dt>No version in force</dt><dd>{queryResult.policy.no_version}</dd></div>
+                        <div><dt>Missing facts</dt><dd>{queryResult.policy.missing_facts}</dd></div>
+                        <div><dt>Unknown precedence</dt><dd>{queryResult.policy.unknown_precedence}</dd></div>
+                      </dl>
+                      <p className="form-footnote">
+                        These are the resolver's settings from the backend .env file. They're the same for every question.
+                      </p>
+                    </details>
                     <p className="disclaimer">{queryResult.notice}</p>
                   </>
                 )}
@@ -723,7 +968,11 @@ export default function App() {
                 <h2>Clause explorer</h2>
                 <p>Inspect source-linked obligations and the versions currently loaded in the catalog.</p>
               </div>
-              <span className="date-chip">{obligations.length} catalog record(s)</span>
+              <span className="date-chip" title="A rule that moved between circulars has one card per clause">
+                {clauseFilter.trim()
+                  ? `${filteredObligations.length} of ${clauseEntries.length} clauses`
+                  : `${clauseEntries.length} clauses from ${obligations.length} rules`}
+              </span>
             </div>
             <div className="explorer-layout">
               <div className="explorer-list">
