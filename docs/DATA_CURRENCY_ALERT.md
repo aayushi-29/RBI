@@ -1,5 +1,7 @@
 # Data currency alert: the RBI KYC Master Direction (2016) has been repealed
 
+> **Update 2026-12-11 (D-037):** the catalog now models this. Each `RBI-KYC-*` rule has a 2016 Master Direction version ending on 28 November 2025 and a 2025 Commercial Banks Directions version from that date. See `docs/DECISIONS.md` D-037 for what is still open.
+
 **Severity: high. Affects the source instrument for the majority of the benchmark (the
 `rbi_kyc` scenario tag covers 90 of 127 items — see `docs/STRATIFICATION_GAP_ANALYSIS.md`).**
 

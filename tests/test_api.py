@@ -389,7 +389,18 @@ def test_obligations_list_includes_earlier_clauses_for_moved_rules(client: TestC
         "verification_status": fema["earlier_clauses"][0]["verification_status"],
     }]
     assert "FEMA 20(R)/2017" in fema["earlier_clauses"][0]["instrument_title"]
+    # D-037: each KYC rule lists its 2016 Master Direction paragraph as an earlier clause.
+    for key, item in items.items():
+        if key.startswith("RBI-KYC-"):
+            assert len(item["earlier_clauses"]) == 1
+            earlier_kyc = item["earlier_clauses"][0]
+            assert "2016" in earlier_kyc["instrument_title"]
+            assert earlier_kyc["effective_to"] == "2025-11-28"
     # A rule that never changed clause lists nothing earlier.
-    assert all(item["earlier_clauses"] == [] for key, item in items.items() if key != "RBI-FEMA-FCGPR-REPORTING-TIMELINE")
+    assert all(
+        item["earlier_clauses"] == []
+        for key, item in items.items()
+        if key != "RBI-FEMA-FCGPR-REPORTING-TIMELINE" and not key.startswith("RBI-KYC-")
+    )
     earlier = client.get("/api/v1/clause/regulation-13.1(2)")
     assert earlier.status_code == 200
