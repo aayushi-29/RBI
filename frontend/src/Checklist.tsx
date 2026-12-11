@@ -7,6 +7,7 @@ import type {
   ChecklistRow,
   FactDefinition,
 } from "./types";
+import { answerText, downloadReportPdf, type ReportItem } from "./report";
 
 type AnswerValue = boolean | string | number;
 type Answers = Record<string, AnswerValue>;
@@ -30,6 +31,7 @@ function niceDate(iso?: string | null): string {
 
 function circularName(title?: string | null): string {
   if (!title) return "Circular";
+  if (/commercial banks/i.test(title) && /know your customer/i.test(title)) return "RBI KYC Directions for Commercial Banks, 2025";
   if (/know your customer/i.test(title)) return "RBI KYC Master Direction, 2016";
   if (/listing obligations/i.test(title)) return "SEBI LODR Regulations, 2015";
   return title;
@@ -650,6 +652,60 @@ export default function Checklist({
     URL.revokeObjectURL(link.href);
   }
 
+  function downloadChecklistPdf() {
+    const questionFor = new Map(facts.map((fact) => [fact.key, fact.question]));
+    const sections: Array<[string, Row[], string?]> = [
+      ["Applies to you", bucketRows("applies")],
+      ["Depends on your situation", bucketRows("need_more_info"), "TAARR needs one more fact to decide these."],
+      ["Needs a human decision", bucketRows("conflict"), "Two rules point in opposite directions for these answers."],
+      ["Does not apply", bucketRows("does_not_apply")],
+      [
+        "No rule recorded for this date",
+        bucketRows("not_in_force", "dropped"),
+        "TAARR has no version of these rules in force on the date checked, so it does not say whether they applied.",
+      ],
+    ];
+    const toItem = (row: Row): ReportItem => {
+      const lines = [
+        `Rule: ${row.obligation_id}`,
+        `Source: ${row.instrument_title ?? circularName(row.instrument_title)}${row.clause_id ? `, ${row.clause_id}` : ""}`,
+      ];
+      if (row.version_id) lines.push(`Version used: ${row.version_id}${row.effective_from ? `, recorded from ${niceDate(row.effective_from)}` : ""}`);
+      lines.push(`Why: ${row.reason}`);
+      if (row.missing.length) lines.push(`Still needed: ${row.missing.map((item) => item.question).join(" ")}`);
+      if (row.deadline) lines.push(`Stated deadline: ${niceDate(row.deadline)}`);
+      lines.push(`Source check: ${(row.verification_status ?? "not recorded").replaceAll("_", " ")}`);
+      const url = row.source_url ?? row.circular_url;
+      return {
+        heading: actionLine(row),
+        outcome: row.outcome,
+        lines,
+        links: url ? [{ label: "Official text", url }] : [],
+      };
+    };
+    downloadReportPdf(
+      {
+        title: "Which rules apply to me?",
+        generatedAt: new Date(),
+        meta: [
+          ["Date checked against", niceDate(referenceDate)],
+          ["Rule book", regulator ? `${regulator} only` : "RBI and SEBI"],
+          ["Result", `${applies.length} apply, ${depends.length} depend on your situation, ${notApplies.length} do not apply`
+            + (conflict.length ? `, ${conflict.length} need a human decision` : "")
+            + (notRecorded.length ? `, ${notRecorded.length} have no record for this date` : "")],
+          ["Resolver policy", result ? Object.values(result.policy).join(" / ") : "-"],
+        ],
+        answers: Object.entries(answers).map(([key, value]) => [questionFor.get(key) ?? key, answerText(value)]),
+        answersEmptyText: "No questions were answered, so every fact was treated as unknown.",
+        sections: sections
+          .filter(([, list]) => list.length > 0)
+          .map(([title, list, note]) => ({ title, note, items: list.map(toItem) })),
+        footer: result?.notice,
+      },
+      `taarr-check-${referenceDate}.pdf`,
+    );
+  }
+
   const applies = bucketRows("applies");
   const depends = bucketRows("need_more_info");
   const conflict = bucketRows("conflict");
@@ -1035,8 +1091,11 @@ export default function Checklist({
                       <button type="button" className="cl-secondary-button" onClick={() => setMode("browse")}>
                         Browse circulars
                       </button>
+                      <button type="button" className="cl-secondary-button" onClick={downloadChecklistPdf}>
+                        Download as PDF
+                      </button>
                       <button type="button" className="cl-secondary-button" onClick={downloadChecklist}>
-                        Download
+                        Download as text
                       </button>
                       <button type="button" className="cl-secondary-button" onClick={startOver}>
                         Start over

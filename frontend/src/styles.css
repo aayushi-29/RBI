@@ -226,6 +226,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid rgba(196, 173, 22
 .results-topline { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 10px 24px; }
 .results-topline > div:first-child { display: flex; flex-direction: column; gap: 4px; }
 .results-topline h3 { color: var(--ink); margin: 0; font-size: 24px; font-weight: 700; }
+.results-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; }
 .run-summary { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; }
 .run-summary > div { display: flex; gap: 6px; padding: 6px 12px; border-radius: 12px; font-size: 12.5px; }
 .run-summary dt { color: var(--muted); }

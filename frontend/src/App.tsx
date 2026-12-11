@@ -18,6 +18,7 @@ import type {
   QueryResponse,
   Resolution,
 } from "./types";
+import { downloadReportPdf, type ReportSection } from "./report";
 
 type View = "checklist" | "query" | "clauses" | "benchmark" | "llm-crosscheck";
 type TriState = "unknown" | "true" | "false";
@@ -88,18 +89,28 @@ function toClauseEntries(obligations: ObligationSummary[]): ClauseEntry[] {
  * Turn the console's answers into resolver facts. Every field here sets a fact
  * that at least one rule in the catalogue tests; nothing is sent that no rule reads.
  */
-function toProfile(
-  rbiRegulated: TriState,
-  isNbfc: TriState,
-  nbfcCustomerInterface: TriState,
-  isListed: TriState,
-  marketCapRank: string,
-): Record<string, unknown> {
+interface ConsoleAnswers {
+  rbiRegulated: TriState;
+  isNbfc: TriState;
+  nbfcCustomerInterface: TriState;
+  isListed: TriState;
+  marketCapRank: string;
+  isIndianCompany: TriState;
+  allottedToNonResident: TriState;
+  issueIsFdi: TriState;
+}
+
+function toProfile(answers: ConsoleAnswers): Record<string, unknown> {
+  const { rbiRegulated, isNbfc, nbfcCustomerInterface, isListed, marketCapRank } = answers;
   const profile: Record<string, unknown> = {};
   triToFact(profile, "is_rbi_regulated_entity", rbiRegulated);
   triToFact(profile, "is_nbfc", isNbfc);
   triToFact(profile, "nbfc_has_customer_interface", nbfcCustomerInterface);
   triToFact(profile, "is_listed_entity", isListed);
+  // FEMA FC-GPR reporting (Regulation 4(1) of FEMA 395/2019-RB, earlier 13.1(2) of FEMA 20(R)/2017-RB).
+  triToFact(profile, "is_indian_company", answers.isIndianCompany);
+  triToFact(profile, "allotted_shares_to_nonresident", answers.allottedToNonResident);
+  triToFact(profile, "issue_reckoned_as_fdi", answers.issueIsFdi);
   if (isListed === "false") {
     // An unlisted company cannot be a top-2000 listed company, whatever rank was typed.
     profile.is_top_2000_listed_entity = false;
@@ -421,6 +432,9 @@ export default function App() {
   const [isNbfc, setIsNbfc] = useState<TriState>("unknown");
   const [nbfcCustomerInterface, setNbfcCustomerInterface] = useState<TriState>("unknown");
   const [marketCapRank, setMarketCapRank] = useState("");
+  const [isIndianCompany, setIsIndianCompany] = useState<TriState>("unknown");
+  const [allottedToNonResident, setAllottedToNonResident] = useState<TriState>("unknown");
+  const [issueIsFdi, setIssueIsFdi] = useState<TriState>("unknown");
   const [queryResult, setQueryResult] = useState<QueryResponse | null>(null);
   const [selectedClause, setSelectedClause] = useState<ClauseHistoryResponse | null>(null);
   const [benchmark, setBenchmark] = useState<BenchmarkResponse | null>(null);
@@ -466,7 +480,10 @@ export default function App() {
       const result = await runQuery({
         query,
         reference_date: referenceDate,
-        entity_profile: toProfile(rbiRegulated, isNbfc, nbfcCustomerInterface, isListed, marketCapRank),
+        entity_profile: toProfile({
+          rbiRegulated, isNbfc, nbfcCustomerInterface, isListed, marketCapRank,
+          isIndianCompany, allottedToNonResident, issueIsFdi,
+        }),
       });
       setQueryResult(result);
     } catch (error) {
@@ -474,6 +491,65 @@ export default function App() {
     } finally {
       setLoading(false);
     }
+  }
+
+  function downloadQueryPdf() {
+    if (!queryResult) return;
+    const tri = (value: TriState) => (value === "true" ? "Yes" : value === "false" ? "No" : "");
+    const answers: Array<[string, string]> = [
+      ["RBI-regulated entity?", tri(rbiRegulated)],
+      ["Is it an NBFC?", tri(isNbfc)],
+      ["Does the NBFC deal directly with customers?", tri(nbfcCustomerInterface)],
+      ["SEBI-listed entity?", tri(isListed)],
+      ["Market-cap rank", marketCapRank.trim()],
+      ["Is it an Indian company?", tri(isIndianCompany)],
+      ["Issued shares to a person resident outside India?", tri(allottedToNonResident)],
+      ["Does that issue count as FDI?", tri(issueIsFdi)],
+    ];
+    const order = ["Applicable", "Conflict", "Indeterminate", "Not applicable"] as const;
+    const sections: ReportSection[] = order
+      .map((outcome) => ({
+        title: outcome,
+        items: queryResult.outcomes
+          .filter((item) => item.outcome === outcome)
+          .map((item) => {
+            const sources = item.evidence.filter((record) => typeof record.source_url === "string");
+            const seen = new Set<string>();
+            const links = sources
+              .filter((record) => !seen.has(String(record.source_url)) && seen.add(String(record.source_url)))
+              .map((record) => ({ label: String(record.clause_id || record.version_id || "Official text"), url: String(record.source_url) }));
+            const lines = [`Clause: ${item.clause_id || "Clause not selected"}`];
+            if (item.version_id) lines.push(`Version used: ${item.version_id}`);
+            lines.push(`Reason: ${item.reason}`);
+            if (item.missing_facts?.length) lines.push(`Facts needed: ${item.missing_facts.join(", ")}`);
+            return { heading: item.obligation_id, outcome: item.outcome, lines, links };
+          }),
+      }))
+      .filter((section) => section.items.length > 0);
+    const dropped = queryResult.outcomes.filter((item) => !item.outcome);
+    if (dropped.length) {
+      sections.push({
+        title: "Dropped",
+        items: dropped.map((item) => ({ heading: item.obligation_id, outcome: null, lines: [`Reason: ${item.reason}`], links: [] })),
+      });
+    }
+    downloadReportPdf(
+      {
+        title: "Reasoning console check",
+        generatedAt: new Date(),
+        meta: [
+          ["Question", queryResult.query],
+          ["Date checked against", formatShortDate(queryResult.reference_date)],
+          ["Rules retrieved", String(queryResult.retrieved_count)],
+          ["Resolver policy", `${queryResult.policy.no_version} / ${queryResult.policy.missing_facts} / ${queryResult.policy.unknown_precedence}`],
+        ],
+        answers: answers.filter(([, answer]) => answer),
+        answersEmptyText: "No entity facts were given, so every fact was treated as unknown.",
+        sections,
+        footer: queryResult.notice,
+      },
+      `taarr-console-${queryResult.reference_date}.pdf`,
+    );
   }
 
   async function openClause(clauseId: string) {
@@ -651,6 +727,21 @@ export default function App() {
                   placeholder="Leave blank if unknown"
                 />
                 <p className="field-hint">1 to 2000 counts as a top-2000 listed company.</p>
+                <div className="section-label">FOREIGN INVESTMENT (FEMA)</div>
+                <TriToggle name="is-indian-company" label="Is it an Indian company?" value={isIndianCompany} onChange={setIsIndianCompany} />
+                <TriToggle
+                  name="allotted-to-nonresident"
+                  label="Issued shares to a person resident outside India?"
+                  value={allottedToNonResident}
+                  onChange={setAllottedToNonResident}
+                />
+                <TriToggle
+                  name="issue-is-fdi"
+                  label="Does that issue count as FDI?"
+                  value={issueIsFdi}
+                  onChange={setIssueIsFdi}
+                />
+                <p className="field-hint">FDI means the company is unlisted, or the foreign investor holds 10% or more of the listed company after the issue.</p>
                 <button className="primary-button" type="submit" disabled={loading || !query.trim() || !referenceDate}>
                   {loading ? <><span className="spinner" /> Resolving…</> : <>Resolve obligation <span>→</span></>}
                 </button>
@@ -666,11 +757,16 @@ export default function App() {
                     <h3>{queryResult ? `${queryResult.outcomes.length} result(s)` : "Results appear here"}</h3>
                   </div>
                   {queryResult && (
-                    <dl className="run-summary">
-                      <div><dt>As of</dt><dd>{formatShortDate(queryResult.reference_date)}</dd></div>
-                      <div><dt>Policy</dt><dd>{queryResult.policy.no_version} / {queryResult.policy.missing_facts}</dd></div>
-                      <div><dt>Retrieved</dt><dd>{queryResult.retrieved_count}</dd></div>
-                    </dl>
+                    <div className="results-actions">
+                      <dl className="run-summary">
+                        <div><dt>As of</dt><dd>{formatShortDate(queryResult.reference_date)}</dd></div>
+                        <div><dt>Policy</dt><dd>{queryResult.policy.no_version} / {queryResult.policy.missing_facts}</dd></div>
+                        <div><dt>Retrieved</dt><dd>{queryResult.retrieved_count}</dd></div>
+                      </dl>
+                      <button type="button" className="cl-secondary-button" onClick={downloadQueryPdf}>
+                        Download as PDF
+                      </button>
+                    </div>
                   )}
                 </div>
                 {!queryResult && (
