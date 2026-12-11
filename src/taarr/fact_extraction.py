@@ -21,6 +21,7 @@ Only what survives is returned in `facts`.
 from __future__ import annotations
 
 import json
+import math
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -146,6 +147,10 @@ def _coerce(fact: dict[str, Any], raw: Any) -> tuple[Any, str | None]:
         number = float(text.replace(",", ""))
     except ValueError:
         return None, f"expected a number, got {text!r}"
+    if not math.isfinite(number):
+        # float() accepts "nan" and "inf"; neither is a real answer, and both
+        # would break the JSON response later.
+        return None, f"expected a finite number, got {text!r}"
     if "min" in fact and number < fact["min"]:
         return None, f"{number:g} is below the minimum {fact['min']}"
     if "max" in fact and number > fact["max"]:

@@ -330,3 +330,59 @@ def test_result_to_dict_contains_explicit_outcome_and_provenance():
     assert payload["outcome"] == "Applicable"
     assert payload["evidence"][0]["source_url"] == SOURCE_URL
     assert payload["reference_date"] == "2025-07-01"
+
+
+def _exemption(attribute, effect, priority=None):
+    return ExceptionRule(
+        relation_id=f"R-{attribute}",
+        clause_id="clause-x",
+        official_url=SOURCE_URL,
+        condition={"attribute": attribute, "operator": "equals", "value": True},
+        effect=effect,
+        effective_from=date(2025, 1, 1),
+        effective_to=None,
+        priority=priority,
+    )
+
+
+@pytest.mark.parametrize("priorities", [(None, None), (1, 2), (1, 1)])
+def test_exemption_with_unresolved_opposing_rule_is_indeterminate(priorities):
+    exempt_p, reinstate_p = priorities
+    record = obligation(version(exemptions=(
+        _exemption("small_account", ExceptionEffect.EXEMPT, exempt_p),
+        _exemption("reinstated", ExceptionEffect.NOT_EXEMPT, reinstate_p),
+    )))
+    result = resolve(record, {"is_rbi_regulated_entity": True, "small_account": True})
+    assert result.outcome == Outcome.INDETERMINATE
+    assert "reinstated" in result.missing_facts
+
+
+def test_exemption_ignores_unresolved_lower_ranked_opposing_rule():
+    record = obligation(version(exemptions=(
+        _exemption("small_account", ExceptionEffect.EXEMPT, 2),
+        _exemption("reinstated", ExceptionEffect.NOT_EXEMPT, 1),
+    )))
+    result = resolve(record, {"is_rbi_regulated_entity": True, "small_account": True})
+    assert result.outcome == Outcome.NOT_APPLICABLE
+
+
+def test_exemption_with_no_opposing_rule_still_not_applicable():
+    record = obligation(version(exemptions=(
+        _exemption("small_account", ExceptionEffect.EXEMPT),
+        _exemption("other_exempt", ExceptionEffect.EXEMPT),
+    )))
+    result = resolve(record, {"is_rbi_regulated_entity": True, "small_account": True})
+    assert result.outcome == Outcome.NOT_APPLICABLE
+
+
+@pytest.mark.parametrize("operator", ["gt", "gte", "lt", "lte"])
+def test_ordering_comparison_rejects_boolean_fact(operator):
+    record = obligation(version(condition={"attribute": "cap", "operator": operator, "value": 1}))
+    result = resolve(record, {"cap": True})
+    assert result.outcome == Outcome.INDETERMINATE
+    assert "cap" in result.missing_facts
+
+
+def test_ordering_comparison_still_works_for_numbers():
+    record = obligation(version(condition={"attribute": "cap", "operator": "gte", "value": 1}))
+    assert resolve(record, {"cap": 2}).outcome == Outcome.APPLICABLE

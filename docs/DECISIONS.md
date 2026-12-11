@@ -696,3 +696,11 @@ D-001 and D-003 are decided as above. D-002 and D-004 are preserved as drafting/
 - **Known issue:** RBI notification RBI/2025-26/101, dated 28 November 2025, repealed the 2016 KYC Master Direction (DBR.AML.BC.No.81/14.01.001/2015-16). See `docs/DATA_CURRENCY_ALERT.md`.
 - **Numbering note:** an earlier, unmerged draft of this entry was numbered D-011 against `main`; it is renumbered D-029 because this branch already uses D-011 for the metrics transparency fix.
 - **Consequences:** `python -m taarr.provenance_audit` still reports `GOLD_VERSION_NOT_VERIFIED` for each gold benchmark item that cites a KYC record, and exits with an error, so that CI step keeps failing until the KYC check above is done. Gold items that cite only SEBI records pass the audit. Benchmark items, gold labels and evaluation results are unchanged.
+
+## D-030: four resolver and API bugs fixed, none of which changed a benchmark result (2026-12-11)
+
+- **Exemption with an unresolved opposing rule** (`reasoning.py`, `_resolve_exception_effects`): a true `EXEMPT` rule used to return Not applicable even when a `NOT_EXEMPT` rule that could override it (unranked, or ranked at or above it) was still unknown. It now returns Indeterminate and names the missing facts. A lower-ranked unknown opposing rule is still ignored.
+- **Yes/no facts in ordering comparisons** (`reasoning.py`, `_compare`): `True >= 1` used to pass because Python treats booleans as numbers. `gt`/`gte`/`lt`/`lte` now reject booleans, so the fact is treated as unknown and flagged for correction.
+- **Checklist metadata** (`api.py`, `/api/v1/checklist`): each row's clause number, summary, deadline and links came from the newest version, not the version in force on the reference date. They now come from the version in force (newest as a fallback).
+- **Non-finite numbers from autofill** (`fact_extraction.py`, `_coerce`): `"nan"` and `"inf"` were accepted as numbers and could break the JSON response. They are now rejected like any other invalid value.
+- **Consequences:** each fix has a regression test that fails on the old code. The experiment runner's scores on the 127 gold items are identical before and after; only timing fields differ. No current catalog record triggers any of these paths.

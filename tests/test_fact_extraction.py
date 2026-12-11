@@ -177,3 +177,16 @@ def test_checklist_rows_say_which_questions_decide_them(monkeypatch):
     assert all(row["circular_url"].startswith("https://") for row in rows)
     small = next(row for row in rows if row["obligation_id"] == "RBI-KYC-P38E-DUE-NOTICES")
     assert "is_small_account" in small["decided_by"]  # comes from the exemption
+
+
+def test_validation_rejects_non_finite_numbers():
+    registry = load_fact_registry()
+    desc = "Our net worth is nan and our paid-up capital is inf, the director is 50."
+    raw = json.dumps({"facts": [
+        {"key": "net_worth_crore", "value": "nan", "evidence": "net worth is nan"},
+        {"key": "paid_up_equity_capital_crore", "value": "inf", "evidence": "paid-up capital is inf"},
+        {"key": "director_age", "value": "50", "evidence": "the director is 50"},
+    ]})
+    r = validate_extraction(raw, desc, registry)
+    assert r.facts == {"director_age": 50}
+    assert {x["key"] for x in r.rejected} == {"net_worth_crore", "paid_up_equity_capital_crore"}

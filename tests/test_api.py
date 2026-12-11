@@ -273,3 +273,17 @@ def test_query_rejects_blank_query(client):
         json={"query": "  ", "reference_date": "2025-07-01", "entity_profile": {}},
     )
     assert response.status_code == 422
+
+
+def test_checklist_metadata_comes_from_version_in_force():
+    from datetime import date
+
+    from taarr.api import _record_in_force
+
+    old = {"version_id": "v1", "effective_from": "2016-02-25", "effective_to": "2025-11-28", "clause_id": "old"}
+    new = {"version_id": "v2", "effective_from": "2025-11-28", "effective_to": None, "clause_id": "new"}
+    assert _record_in_force([old, new], date(2025, 7, 1))["clause_id"] == "old"
+    assert _record_in_force([old, new], date(2026, 1, 1))["clause_id"] == "new"
+    # Before any version starts, fall back to the newest record.
+    assert _record_in_force([old, new], date(2010, 1, 1))["clause_id"] == "new"
+    assert _record_in_force([], date(2026, 1, 1)) == {}

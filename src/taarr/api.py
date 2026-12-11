@@ -134,6 +134,26 @@ def policy_from_environment() -> ResolverPolicy | None:
         return None
 
 
+def _record_in_force(records: list[dict[str, Any]], reference_date: Any) -> dict[str, Any]:
+    """Pick the catalog record whose version is in force on the reference date.
+
+    The checklist shows clause numbers, summaries and deadlines next to each
+    outcome, so they must come from the same version the resolver used, not
+    from whichever version is newest. Falls back to the newest record when no
+    version is in force (for example under the NOT_APPLICABLE no-version policy).
+    """
+    if not records:
+        return {}
+    on = str(reference_date)
+    in_force = [
+        item for item in records
+        if str(item.get("effective_from", "")) <= on
+        and (not item.get("effective_to") or on < str(item.get("effective_to")))
+    ]
+    pool = in_force or records
+    return max(pool, key=lambda item: str(item.get("effective_from", "")))
+
+
 def _decisive_facts(record: dict[str, Any]) -> list[str]:
     """Every fact a rule's conditions, exemptions or dependencies test, in order."""
     found: list[str] = []
@@ -603,7 +623,7 @@ def create_app(
 
         for obligation_id in sorted(catalog.obligations):
             records = catalog.records_for_obligation(obligation_id)
-            latest = max(records, key=lambda item: item.get("effective_from", "")) if records else {}
+            latest = _record_in_force(records, request.reference_date)
             if request.regulator and latest.get("regulator") != request.regulator:
                 continue
             result = resolve_obligation(

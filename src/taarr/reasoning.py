@@ -47,6 +47,12 @@ def _compare(actual: Any, operator: str, expected: Any) -> bool:
         return actual == expected
     if operator in {"not_equals", "ne"}:
         return actual != expected
+    if operator in {"gt", "gte", "lt", "lte"} and (
+        isinstance(actual, bool) or isinstance(expected, bool)
+    ):
+        # bool is an int subclass in Python, so True >= 1 would silently pass.
+        # An ordering test on a yes/no fact is a data error, not a legal answer.
+        raise TypeError("ordering comparisons do not accept boolean values")
     if operator == "gt":
         return actual > expected
     if operator == "gte":
@@ -269,6 +275,7 @@ def _resolve_exception_effects(
         if len(effects) > 1:
             return Outcome.CONFLICT, "Active exemption rules have opposing effects without documented priority.", evidence, missing, True
         top_rules = true_rules
+        highest = None
     else:
         highest = max(priority for priority in priority_values if priority is not None)
         top_rules = [(rule, evaluation) for rule, evaluation in true_rules if rule.priority == highest]
@@ -278,6 +285,28 @@ def _resolve_exception_effects(
         return Outcome.CONFLICT, "Equal-priority active exemption rules have opposing effects.", evidence, missing, True
     effect = next(iter(effects))
     if effect == ExceptionEffect.EXEMPT:
+        # An unresolved rule with the opposite effect can still change the answer
+        # if it is unranked, or ranked at or above the winning exemption. Only a
+        # lower-ranked opposing rule is safe to ignore.
+        def _could_override(rule) -> bool:
+            if rule.effect == effect:
+                return False
+            if highest is None or rule.priority is None:
+                return True
+            return rule.priority >= highest
+
+        blocking = [(rule, evaluation) for rule, evaluation in unknown_rules if _could_override(rule)]
+        if blocking:
+            blocking_missing = tuple(sorted({
+                fact for _, evaluation in blocking for fact in evaluation.missing_facts
+            }))
+            return (
+                Outcome.INDETERMINATE,
+                "An exemption applies, but an unresolved opposing rule could override it.",
+                evidence,
+                blocking_missing,
+                False,
+            )
         return Outcome.NOT_APPLICABLE, "An active exemption condition is true.", evidence, missing, False
 
     if unknown_rules:
