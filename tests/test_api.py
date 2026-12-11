@@ -61,7 +61,7 @@ def test_query_returns_deterministic_outcome_and_provenance(client):
     result = payload["outcomes"][0]
     assert result["outcome"] == "Applicable"
     assert result["version_id"] == "RBI-KYC-P38E-v1"
-    assert result["evidence"][0]["verification_status"] == "source_text_human_confirmed"
+    assert result["evidence"][0]["verification_status"] == "gold_verified"
     assert payload["policy"]["no_version"] == "DROP"
 
 
@@ -117,7 +117,7 @@ def test_clause_explorer_shows_version_and_verification_status(client):
     payload = response.json()
     assert payload["version_count"] == 2
     assert all(
-        v["verification_status"] == "source_text_human_confirmed" for v in payload["versions"]
+        v["verification_status"] == "gold_verified" for v in payload["versions"]
     )
 
 

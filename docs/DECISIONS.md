@@ -704,3 +704,13 @@ D-001 and D-003 are decided as above. D-002 and D-004 are preserved as drafting/
 - **Checklist metadata** (`api.py`, `/api/v1/checklist`): each row's clause number, summary, deadline and links came from the newest version, not the version in force on the reference date. They now come from the version in force (newest as a fallback).
 - **Non-finite numbers from autofill** (`fact_extraction.py`, `_coerce`): `"nan"` and `"inf"` were accepted as numbers and could break the JSON response. They are now rejected like any other invalid value.
 - **Consequences:** each fix has a regression test that fails on the old code. The experiment runner's scores on the 127 gold items are identical before and after; only timing fields differ. No current catalog record triggers any of these paths.
+
+## D-031: the 42 RBI KYC obligations promoted to `gold_verified` after a two-person check of the 2025 clause numbers (2026-12-11)
+
+- **What happened:** on 11 December 2026 the project owner stated that they and Aryan had each, separately, verified all 42 RBI KYC records against the paragraph numbering of the Reserve Bank of India (Commercial Banks – Know Your Customer) Directions, 2025 (`id=13141`). This is the check D-029 said was needed before these records could be promoted.
+- **Reviewers:** the project owner and Aryan
+- **Date:** stated on 11 December 2026; no separate written record of the answers was supplied.
+- **Disagreements:** none reported.
+- **What changed:** the top-level `verification_status` of the 42 records with instrument `RBI-KYC-CB-2025` in `data/obligations/obligations.jsonl` moves from `source_text_human_confirmed` to `gold_verified`. Tests that pinned the old value are updated. The three obligations added in D-019, D-022 and D-023 are unchanged and stay `source_text_human_confirmed` (D-024); nothing has been stated about a check of them. The two exemption relations that carry their own `verification_status` are unchanged.
+- **Still open:** D-021's side finding is not resolved by this entry. `RBI-KYC-P38E-DUE-NOTICES` and `RBI-KYC-PARA38-ADVANCE-INTIMATION-COUNT` both point at paragraph 42(7) of the 2025 Directions, so the catalog may model one real clause as two obligations. Deciding whether to merge them, or to re-point one, is left for the owner.
+- **Consequences:** `python -m taarr.provenance_audit` no longer reports `GOLD_VERSION_NOT_VERIFIED` for the 127 gold benchmark items, so that CI step passes. It still warns about the three newer records. Benchmark items, gold labels and evaluation results are unchanged.

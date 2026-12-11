@@ -39,9 +39,9 @@ All five original project phases are complete, and a guided, non-expert-facing
 layer has since been built on top of the engine:
 
 - **60 regulatory obligations** from the RBI KYC Master Direction (42) and SEBI LODR
-  Regulations (18). The 18 SEBI obligations are `gold_verified` after two independent
-  human source-text checks; the 42 RBI KYC obligations and the three newer instruments'
-  obligations stay `source_text_human_confirmed` (see D-029 and D-024 in `docs/DECISIONS.md`).
+  Regulations (18), all `gold_verified` after two independent human checks (see D-029
+  and D-031 in `docs/DECISIONS.md`). The three newer instruments' obligations stay
+  `source_text_human_confirmed`; see D-024.
 - **127 benchmark items**, all `gold_verified` after two independent human annotation
   passes (zero disagreements) plus source-text adjudication against the live
   official documents.

@@ -66,7 +66,7 @@ def test_pilot_catalog_loads_both_obligations_with_their_exemptions():
 
     para17_raw = catalog.records_for_obligation(PARA17_TARGET)
     assert para17_raw[0]["regulator"] == "RBI"
-    assert para17_raw[0]["verification_status"] == "source_text_human_confirmed"
+    assert para17_raw[0]["verification_status"] == "gold_verified"
 
 
 def test_para17_balance_cap_applies_for_otp_ekyc_account():
