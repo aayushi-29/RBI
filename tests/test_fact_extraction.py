@@ -98,7 +98,7 @@ def test_api_endpoints(monkeypatch):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     reply = json.dumps({"facts": [{"key": "is_rbi_regulated_entity", "value": "true", "evidence": "We are an NBFC"}]})
     c = TestClient(create_app(http_client=_Client(reply)))
-    assert len(c.get("/api/v1/facts").json()["facts"]) == 48  # +is_promoter_designated_person_or_director, +securities_traded_value_in_quarter_rupees, see D-023
+    assert len(c.get("/api/v1/facts").json()["facts"]) == 50  # +is_promoter_designated_person_or_director, +securities_traded_value_in_quarter_rupees (D-023); +nbfc_has_customer_interface, +issue_reckoned_as_fdi (D-033)
     assert c.post("/api/v1/facts/extract", json={"description": DESC}).status_code == 422
     ok = c.post("/api/v1/facts/extract", json={"description": DESC, "api_key": "k"})
     assert ok.status_code == 200 and ok.json()["facts"] == {"is_rbi_regulated_entity": True}

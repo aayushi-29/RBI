@@ -21,6 +21,12 @@
    "question": "Is your organisation a Non-Banking Financial Company (NBFC)?"
   },
   {
+   "key": "nbfc_has_customer_interface",
+   "group": "organisation",
+   "type": "boolean",
+   "question": "Does your NBFC deal directly with customers, for example by taking loan applications from them?"
+  },
+  {
    "key": "is_indian_company",
    "group": "organisation",
    "type": "boolean",
@@ -31,6 +37,12 @@
    "group": "transaction",
    "type": "boolean",
    "question": "Has your company allotted shares or convertible instruments to a person resident outside India?"
+  },
+  {
+   "key": "issue_reckoned_as_fdi",
+   "group": "transaction",
+   "type": "boolean",
+   "question": "Does that share issue count as foreign direct investment, meaning your company is unlisted or the foreign investor holds 10% or more of your listed company after the issue?"
   },
   {
    "key": "uses_vcip_onboarding",
