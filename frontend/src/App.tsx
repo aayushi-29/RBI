@@ -540,9 +540,6 @@ export default function App() {
         </nav>
         <div className="topbar-right">
           <span className="environment-pill"><span className="status-dot green" /> Research prototype</span>
-          <a className="github-link" href="https://github.com/ArYa-n0104/RBI" target="_blank" rel="noreferrer">
-            Repository ↗
-          </a>
         </div>
       </header>
 
@@ -582,9 +579,6 @@ export default function App() {
               ordering cases. Query resolution is disabled until those policy variables are set in
               the backend <code>.env</code>; no default has been silently chosen.
             </p>
-            <a href="https://github.com/ArYa-n0104/RBI/blob/main/docs/DECISIONS.md" target="_blank" rel="noreferrer">
-              Review the open design decision ↗
-            </a>
           </div>
         )}
 

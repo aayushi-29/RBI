@@ -127,7 +127,6 @@ code { font-family: var(--mono); font-size: 12px; padding: 2px 6px; border-radiu
 .status-dot { width: 7px; height: 7px; display: inline-block; border-radius: 50%; background: var(--gold); }
 .status-dot.green { background: var(--sage); }
 .status-dot.amber { background: var(--gold); }
-.github-link { font-size: 13px; }
 
 .main-content { max-width: 1280px; margin: 0 auto; padding: 24px 0 56px; display: flex; flex-direction: column; gap: 24px; }
 
