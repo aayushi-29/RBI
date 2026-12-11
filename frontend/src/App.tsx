@@ -11,6 +11,7 @@ import {
 import type {
   BenchmarkResponse,
   ClauseHistoryResponse,
+  EvidenceRecord,
   HealthResponse,
   LlmCrossCheckResponse,
   ObligationSummary,
@@ -115,81 +116,288 @@ function shortVerification(value: string | null | undefined): string {
   return value.replaceAll("_", " ");
 }
 
-function OutcomeBadge({ outcome }: { outcome: Resolution["outcome"] }) {
-  const className = outcome
-    ? outcome === "Applicable"
-      ? "outcome-badge applicable"
-      : outcome === "Not applicable"
-        ? "outcome-badge not-applicable"
-        : outcome === "Indeterminate"
-          ? "outcome-badge indeterminate"
-          : "outcome-badge conflict"
-    : "outcome-badge dropped";
-  return <span className={className}>{outcome ?? "Dropped by temporal policy"}</span>;
+function outcomeClass(outcome: Resolution["outcome"]): string {
+  if (!outcome) return "dropped";
+  if (outcome === "Applicable") return "applicable";
+  if (outcome === "Not applicable") return "not-applicable";
+  if (outcome === "Indeterminate") return "indeterminate";
+  return "conflict";
 }
 
-function ResultCard({ result }: { result: Resolution }) {
-  const [expanded, setExpanded] = useState(false);
-  const sources = result.evidence.filter(
-    (item) => typeof item.source_url === "string",
-  );
+function OutcomeBadge({ outcome }: { outcome: Resolution["outcome"] }) {
   return (
-    <article className="result-card">
-      <div className="result-heading">
-        <div>
-          <div className="eyebrow">{result.obligation_id}</div>
-          <h3>{result.clause_id || "Clause not selected"}</h3>
-        </div>
-        <OutcomeBadge outcome={result.outcome} />
+    <span className={`outcome-badge ${outcomeClass(outcome)}`}>
+      <span className="outcome-dot" aria-hidden="true" />
+      {outcome ?? "Dropped by temporal policy"}
+    </span>
+  );
+}
+
+/** Yes / No / Not specified as one row of toggles; the value is the same TriState the select used to hold. */
+function TriToggle({
+  name,
+  label,
+  value,
+  onChange,
+}: {
+  name: string;
+  label: string;
+  value: TriState;
+  onChange: (value: TriState) => void;
+}) {
+  const options: Array<{ value: TriState; label: string }> = [
+    { value: "unknown", label: "Not specified" },
+    { value: "true", label: "Yes" },
+    { value: "false", label: "No" },
+  ];
+  return (
+    <fieldset className="tri-toggle">
+      <legend className="field-label">{label}</legend>
+      <div className="segmented">
+        {options.map((option) => (
+          <label key={option.value} className={value === option.value ? "segment active" : "segment"}>
+            <input
+              type="radio"
+              name={name}
+              value={option.value}
+              checked={value === option.value}
+              onChange={() => onChange(option.value)}
+            />
+            {option.label}
+          </label>
+        ))}
       </div>
-      <p className="result-reason">{result.reason}</p>
-      {result.missing_facts && result.missing_facts.length > 0 && (
-        <div className="missing-facts">
-          <strong>Facts needed</strong>
-          <div className="tag-row">
-            {result.missing_facts.map((fact) => (
-              <span className="fact-tag" key={fact}>{fact}</span>
-            ))}
-          </div>
-        </div>
-      )}
-      <div className="result-meta">
-        {result.version_id && <span>Version: {result.version_id}</span>}
-        {typeof result.retrieval_score === "number" && (
-          <span>Lexical match score: {result.retrieval_score}</span>
-        )}
+    </fieldset>
+  );
+}
+
+function evidenceLabel(kind: string | undefined): string {
+  switch (kind) {
+    case "clause_version": return "Clause version";
+    case "condition": return "Condition";
+    case "predicate": return "Predicate";
+    case "exemption_rule": return "Exemption rule";
+    case "dependency": return "Dependency";
+    case "dependency_cycle": return "Dependency cycle";
+    case "dependency_temporal_gap": return "Dependency gap";
+    case "temporal_filter": return "Date filter";
+    default: return kind ? kind.replaceAll("_", " ") : "Record";
+  }
+}
+
+function formatValue(value: unknown): string {
+  if (value === null || value === undefined) return "not recorded";
+  if (typeof value === "string") return value;
+  return JSON.stringify(value);
+}
+
+function predicateText(item: Record<string, unknown>): string {
+  const parts = [`${String(item.attribute)} ${String(item.operator)} ${formatValue(item.expected)}`];
+  if ("actual" in item) parts.push(`supplied ${formatValue(item.actual)}`);
+  else if ("actual_type" in item) parts.push(`supplied a ${String(item.actual_type)}`);
+  else parts.push("not supplied");
+  if (item.note) parts.push(String(item.note));
+  return parts.join(" · ");
+}
+
+/** One readable line per evidence record; every field of the record is kept, in words. */
+function evidenceDetail(item: EvidenceRecord): string {
+  const record = item as Record<string, unknown>;
+  switch (item.kind) {
+    case "clause_version": {
+      const parts = [String(item.clause_id ?? ""), `version ${String(item.version_id ?? "")}`];
+      if (item.obligation_id) parts.push(`obligation ${item.obligation_id}`);
+      parts.push(item.effective_from ? `in force from ${formatShortDate(item.effective_from)}` : "start not recorded");
+      parts.push(item.effective_to ? `to ${formatShortDate(item.effective_to)}` : "no end date");
+      parts.push(item.selected ? "selected" : "not selected");
+      return parts.filter(Boolean).join(" · ");
+    }
+    case "condition":
+      return `${String(record.operator)} of the conditions below`;
+    case "predicate":
+      return predicateText(record);
+    case "exemption_rule": {
+      const conditions = Array.isArray(record.condition)
+        ? (record.condition as Record<string, unknown>[])
+            .filter((node) => node.kind === "predicate")
+            .map((node) => predicateText(node))
+        : [];
+      const parts = [String(item.relation_id ?? ""), String(item.clause_id ?? ""), `effect ${formatValue(record.effect)}`];
+      if (record.priority !== null && record.priority !== undefined) parts.push(`priority ${formatValue(record.priority)}`);
+      if (conditions.length) parts.push(`if ${conditions.join(" and ")}`);
+      return parts.filter(Boolean).join(" · ");
+    }
+    case "dependency":
+      return [String(item.relation_id ?? ""), `needs ${formatValue(record.target_obligation_id)}`, String(item.clause_id ?? ""),
+        record.active ? "active" : "inactive"].filter(Boolean).join(" · ");
+    case "dependency_cycle":
+      return Array.isArray(record.path) ? (record.path as unknown[]).map(String).join(" → ") : "Cycle detected";
+    case "temporal_filter":
+      return String(record.message ?? "");
+    case "dependency_temporal_gap":
+      return "The dependency has no version in force on the reference date.";
+    default:
+      return Object.entries(record)
+        .filter(([key]) => key !== "kind")
+        .map(([key, value]) => `${key.replaceAll("_", " ")} ${formatValue(value)}`)
+        .join(" · ");
+  }
+}
+
+function evidenceValue(item: EvidenceRecord): { text: string; tone: string } | null {
+  const record = item as Record<string, unknown>;
+  const raw = item.kind === "exemption_rule" ? record.condition_value : record.value;
+  if (item.kind === "clause_version") {
+    const status = shortVerification(item.verification_status);
+    return { text: status, tone: item.verification_status === "gold_verified" ? "applicable" : "indeterminate" };
+  }
+  if (typeof raw !== "string") return null;
+  const tone = raw === "TRUE" ? "applicable" : raw === "FALSE" ? "not-applicable" : "indeterminate";
+  return { text: raw, tone };
+}
+
+function EvidenceTable({ result }: { result: Resolution }) {
+  const [showRaw, setShowRaw] = useState(false);
+  const dependencies = result.dependencies ?? [];
+  return (
+    <section className="evidence-panel" aria-label="Evidence chain">
+      <div className="evidence-head">
+        <h3>Evidence chain <span>· {result.obligation_id}</span></h3>
+        <span className="muted">
+          {result.evidence.length} record(s) · {dependencies.length ? `${dependencies.length} dependenc${dependencies.length === 1 ? "y" : "ies"}` : "no dependencies"}
+        </span>
       </div>
-      {sources.length > 0 && (
-        <div className="source-links">
-          <strong>Source evidence</strong>
-          {sources.map((item, index) => (
-            <a
-              key={`${String(item.source_url)}-${index}`}
-              href={String(item.source_url)}
-              target="_blank"
-              rel="noreferrer"
-            >
-              {String(item.clause_id || item.version_id || "Open official source")}
-            </a>
+      <div className="table-scroll">
+        <table className="data-table evidence-table">
+          <thead>
+            <tr><th scope="col">Step</th><th scope="col">Record</th><th scope="col">Detail</th><th scope="col">Value</th></tr>
+          </thead>
+          <tbody>
+            {result.evidence.map((item, index) => {
+              const value = evidenceValue(item);
+              return (
+                <tr key={index}>
+                  <td className="muted-cell">{index + 1}</td>
+                  <td className="strong-cell">{evidenceLabel(item.kind)}</td>
+                  <td className="wrap-cell">
+                    {evidenceDetail(item)}
+                    {typeof item.source_url === "string" && (
+                      <> · <a href={item.source_url} target="_blank" rel="noreferrer">source</a></>
+                    )}
+                  </td>
+                  <td>{value && <span className={`value-pill ${value.tone}`}>{value.text}</span>}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {dependencies.length > 0 && (
+        <div className="dependency-list">
+          <strong>Dependencies</strong>
+          {dependencies.map((dependency, index) => (
+            <div key={`${dependency.obligation_id}-${index}`} className="dependency-row">
+              <span>{dependency.obligation_id}</span>
+              <OutcomeBadge outcome={dependency.outcome} />
+              <span className="muted">{dependency.reason}</span>
+            </div>
           ))}
         </div>
       )}
-      <button className="text-button" type="button" onClick={() => setExpanded(!expanded)}>
-        {expanded ? "Hide full evidence chain" : `Inspect evidence chain (${result.evidence.length})`}
+      <button className="text-button" type="button" onClick={() => setShowRaw(!showRaw)}>
+        {showRaw ? "Hide raw record" : "Show raw record"}
       </button>
-      {expanded && (
+      {showRaw && (
         <pre className="evidence-json">{JSON.stringify({
           evidence: result.evidence,
-          dependencies: result.dependencies ?? [],
+          dependencies,
         }, null, 2)}</pre>
       )}
-      {result.evidence.some((item) => item.verification_status && item.verification_status !== "gold_verified") && (
-        <div className="draft-warning">
-          <strong>Source verification note:</strong> This record is not a gold-verified
-          benchmark item. Confirm its amendment lineage and adjudication status before relying on it.
-        </div>
-      )}
-    </article>
+    </section>
+  );
+}
+
+function ResultsTable({ results }: { results: Resolution[] }) {
+  const [openIndex, setOpenIndex] = useState<number | null>(null);
+  const open = openIndex === null ? null : results[openIndex] ?? null;
+  return (
+    <>
+      <div className="table-scroll glass-soft results-table-wrap">
+        <table className="data-table results-table">
+          <thead>
+            <tr>
+              <th scope="col">Rule and clause</th>
+              <th scope="col">Outcome</th>
+              <th scope="col">Reason</th>
+              <th scope="col">Facts needed</th>
+              <th scope="col">Source evidence</th>
+            </tr>
+          </thead>
+          <tbody>
+            {results.map((result, index) => {
+              const sources = result.evidence.filter((item) => typeof item.source_url === "string");
+              const unverified = result.evidence.some(
+                (item) => item.verification_status && item.verification_status !== "gold_verified",
+              );
+              return (
+                <tr key={`${result.obligation_id}-${index}`} className={openIndex === index ? "open" : undefined}>
+                  <th scope="row">
+                    <span className="cell-id">{result.obligation_id}</span>
+                    <span className="cell-title">{result.clause_id || "Clause not selected"}</span>
+                    {result.version_id && <span className="cell-id">Version {result.version_id}</span>}
+                  </th>
+                  <td><OutcomeBadge outcome={result.outcome} /></td>
+                  <td className="wrap-cell">
+                    {result.reason}
+                    {unverified && (
+                      <span className="draft-warning">
+                        <strong>Source verification note:</strong> This record is not a gold-verified
+                        benchmark item. Confirm its amendment lineage and adjudication status before relying on it.
+                      </span>
+                    )}
+                  </td>
+                  <td>
+                    {result.missing_facts && result.missing_facts.length > 0 ? (
+                      <div className="tag-stack">
+                        {result.missing_facts.map((fact) => (
+                          <span className="fact-tag" key={fact}>{fact}</span>
+                        ))}
+                      </div>
+                    ) : <span className="muted">None</span>}
+                  </td>
+                  <td>
+                    <div className="source-stack">
+                      {sources.map((item, sourceIndex) => (
+                        <a
+                          key={`${String(item.source_url)}-${sourceIndex}`}
+                          href={String(item.source_url)}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          {String(item.clause_id || item.version_id || "Open official source")}
+                        </a>
+                      ))}
+                      {typeof result.retrieval_score === "number" && (
+                        <span className="muted">Lexical match score {result.retrieval_score}</span>
+                      )}
+                      <button
+                        className="text-button"
+                        type="button"
+                        aria-expanded={openIndex === index}
+                        onClick={() => setOpenIndex(openIndex === index ? null : index)}
+                      >
+                        {openIndex === index ? "Hide evidence chain" : `Inspect evidence chain (${result.evidence.length})`}
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {open && <EvidenceTable key={openIndex} result={open} />}
+    </>
   );
 }
 
@@ -310,14 +518,28 @@ export default function App() {
     <div className="app-shell">
       <header className="topbar">
         <a className="brand" href="#top" aria-label="TAARR home">
-          <span className="brand-mark">T</span>
-          <span>
-            <strong>TAARR</strong>
-            <small>Regulatory reasoning</small>
-          </span>
+          <strong>TAARR</strong>
+          <small>Regulatory reasoning</small>
         </a>
+        <nav className="view-tabs" aria-label="TAARR workspaces">
+          <button className={view === "checklist" ? "active" : ""} aria-current={view === "checklist" ? "page" : undefined} onClick={() => setView("checklist")}>
+            Check my rules
+          </button>
+          <button className={view === "query" ? "active" : ""} aria-current={view === "query" ? "page" : undefined} onClick={() => setView("query")}>
+            Reasoning console
+          </button>
+          <button className={view === "clauses" ? "active" : ""} aria-current={view === "clauses" ? "page" : undefined} onClick={() => setView("clauses")}>
+            Clause explorer
+          </button>
+          <button className={view === "benchmark" ? "active" : ""} aria-current={view === "benchmark" ? "page" : undefined} onClick={() => setView("benchmark")}>
+            Benchmark
+          </button>
+          <button className={view === "llm-crosscheck" ? "active" : ""} aria-current={view === "llm-crosscheck" ? "page" : undefined} onClick={() => setView("llm-crosscheck")}>
+            AI cross-check
+          </button>
+        </nav>
         <div className="topbar-right">
-          <span className="environment-pill"><span className="status-dot" /> Research prototype</span>
+          <span className="environment-pill"><span className="status-dot green" /> Research prototype</span>
           <a className="github-link" href="https://github.com/ArYa-n0104/RBI" target="_blank" rel="noreferrer">
             Repository ↗
           </a>
@@ -325,20 +547,22 @@ export default function App() {
       </header>
 
       <main id="top" className="main-content">
-        <section className="hero">
+        <section className="hero glass-soft">
           <div className="hero-copy">
-            <div className="eyebrow hero-eyebrow">RBI KYC · SEBI LODR · PLAIN ENGLISH</div>
-            <h1>Which rules apply to you?<br /><span>See why, with the source.</span></h1>
             <p>
+              <strong>Which rules apply to you? See why, with the source.</strong>{" "}
               Describe your organisation in your own words. TAARR checks every obligation in its
               catalogue for the date you pick and tells you what applies, what does not, and what it
-              still needs to know — with the official clause behind each answer.
+              still needs to know, with the official clause behind each answer.
             </p>
           </div>
           <div className="hero-stats">
-            <div><strong>{health?.catalog.obligations ?? "—"}</strong><span>Obligations loaded</span></div>
-            <div><strong>{health?.catalog.facts ?? "—"}</strong><span>Plain questions</span></div>
-            <div><strong>4</strong><span>Decision outcomes</span></div>
+            <span className="eyebrow">RBI KYC · SEBI LODR · Plain English</span>
+            <span>
+              <strong>{health?.catalog.obligations ?? "—"}</strong> obligations loaded ·{" "}
+              <strong>{health?.catalog.facts ?? "—"}</strong> plain questions ·{" "}
+              <strong>4</strong> decision outcomes
+            </span>
           </div>
         </section>
 
@@ -370,24 +594,6 @@ export default function App() {
             <p>{pageError}</p>
           </div>
         )}
-
-        <nav className="view-tabs" aria-label="TAARR workspaces">
-          <button className={view === "checklist" ? "active" : ""} onClick={() => setView("checklist")}>
-            <span>01</span> Check my rules
-          </button>
-          <button className={view === "query" ? "active" : ""} onClick={() => setView("query")}>
-            <span>02</span> Reasoning console
-          </button>
-          <button className={view === "clauses" ? "active" : ""} onClick={() => setView("clauses")}>
-            <span>03</span> Clause explorer
-          </button>
-          <button className={view === "benchmark" ? "active" : ""} onClick={() => setView("benchmark")}>
-            <span>04</span> Benchmark
-          </button>
-          <button className={view === "llm-crosscheck" ? "active" : ""} onClick={() => setView("llm-crosscheck")}>
-            <span>05</span> AI cross-check
-          </button>
-        </nav>
 
         {view === "checklist" && (
           <Checklist
@@ -432,37 +638,16 @@ export default function App() {
                 />
                 <div className="form-divider" />
                 <div className="section-label">ENTITY PROFILE</div>
-                <label className="field-label" htmlFor="rbi-regulated">RBI-regulated entity?</label>
-                <select id="rbi-regulated" value={rbiRegulated} onChange={(event) => setRbiRegulated(event.target.value as TriState)}>
-                  <option value="unknown">Not specified</option>
-                  <option value="true">Yes</option>
-                  <option value="false">No</option>
-                </select>
-                <label className="field-label" htmlFor="is-nbfc">Is it an NBFC?</label>
-                <select id="is-nbfc" value={isNbfc} onChange={(event) => setIsNbfc(event.target.value as TriState)}>
-                  <option value="unknown">Not specified</option>
-                  <option value="true">Yes</option>
-                  <option value="false">No</option>
-                </select>
-                <label className="field-label" htmlFor="nbfc-customer-interface">Does the NBFC deal directly with customers?</label>
-                <select
-                  id="nbfc-customer-interface"
+                <TriToggle name="rbi-regulated" label="RBI-regulated entity?" value={rbiRegulated} onChange={setRbiRegulated} />
+                <TriToggle name="is-nbfc" label="Is it an NBFC?" value={isNbfc} onChange={setIsNbfc} />
+                <TriToggle
+                  name="nbfc-customer-interface"
+                  label="Does the NBFC deal directly with customers?"
                   value={nbfcCustomerInterface}
-                  onChange={(event) => setNbfcCustomerInterface(event.target.value as TriState)}
-                >
-                  <option value="unknown">Not specified</option>
-                  <option value="true">Yes</option>
-                  <option value="false">No</option>
-                </select>
-                <label className="field-label" htmlFor="is-listed">SEBI-listed entity?</label>
-                <select id="is-listed" value={isListed} onChange={(event) => setIsListed(event.target.value as TriState)}>
-                  <option value="unknown">Not specified</option>
-                  <option value="true">Yes</option>
-                  <option value="false">No</option>
-                </select>
-                <label className="field-label" htmlFor="market-cap-rank">
-                  Market-cap rank (1 to 2000 counts as a top-2000 listed company)
-                </label>
+                  onChange={setNbfcCustomerInterface}
+                />
+                <TriToggle name="is-listed" label="SEBI-listed entity?" value={isListed} onChange={setIsListed} />
+                <label className="field-label" htmlFor="market-cap-rank">Market-cap rank</label>
                 <input
                   id="market-cap-rank"
                   type="number"
@@ -471,6 +656,7 @@ export default function App() {
                   onChange={(event) => setMarketCapRank(event.target.value)}
                   placeholder="Leave blank if unknown"
                 />
+                <p className="field-hint">1 to 2000 counts as a top-2000 listed company.</p>
                 <button className="primary-button" type="submit" disabled={loading || !query.trim() || !referenceDate}>
                   {loading ? <><span className="spinner" /> Resolving…</> : <>Resolve obligation <span>→</span></>}
                 </button>
@@ -485,7 +671,13 @@ export default function App() {
                     <div className="eyebrow">DECISION OUTPUT</div>
                     <h3>{queryResult ? `${queryResult.outcomes.length} result(s)` : "Results appear here"}</h3>
                   </div>
-                  {queryResult && <span className="date-chip">As of {queryResult.reference_date}</span>}
+                  {queryResult && (
+                    <dl className="run-summary">
+                      <div><dt>As of</dt><dd>{formatShortDate(queryResult.reference_date)}</dd></div>
+                      <div><dt>Policy</dt><dd>{queryResult.policy.no_version} / {queryResult.policy.missing_facts}</dd></div>
+                      <div><dt>Retrieved</dt><dd>{queryResult.retrieved_count}</dd></div>
+                    </dl>
+                  )}
                 </div>
                 {!queryResult && (
                   <div className="empty-state">
@@ -502,21 +694,24 @@ export default function App() {
                 )}
                 {queryResult && (
                   <>
-                    <div className="run-summary">
-                      <div><span>Policy</span><strong>{queryResult.policy.no_version} / {queryResult.policy.missing_facts}</strong></div>
-                      <div><span>Retrieved</span><strong>{queryResult.retrieved_count}</strong></div>
-                    </div>
+                    {queryResult.outcomes.length > 0 && (
+                      <div className="outcome-counts">
+                        {(["Applicable", "Not applicable", "Indeterminate", "Conflict"] as const).map((name) => {
+                          const count = queryResult.outcomes.filter((item) => item.outcome === name).length;
+                          if (!count && (name === "Conflict")) return null;
+                          return (
+                            <span key={name} className={`outcome-badge ${outcomeClass(name)}`}>{count} {name}</span>
+                          );
+                        })}
+                      </div>
+                    )}
                     {queryResult.outcomes.length === 0 ? (
                       <div className="empty-state compact">
                         <h3>No matching clause was retrieved</h3>
                         <p>Try regulator, instrument, clause number or a more specific obligation phrase.</p>
                       </div>
                     ) : (
-                      <div className="result-list">
-                        {queryResult.outcomes.map((result, index) => (
-                          <ResultCard key={`${result.obligation_id}-${index}`} result={result} />
-                        ))}
-                      </div>
+                      <ResultsTable results={queryResult.outcomes} />
                     )}
                     <p className="disclaimer">{queryResult.notice}</p>
                   </>
