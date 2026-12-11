@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import Checklist from "./Checklist";
 import {
+  friendlyAiError,
   getClause,
   getHealth,
   listObligations,
@@ -457,7 +458,7 @@ export default function App() {
       })
       .catch((error: unknown) => {
         if (!mounted) return;
-        setCatalogError(error instanceof Error ? error.message : "Could not reach TAARR API.");
+        setCatalogError(error instanceof Error ? error.message : "TAARR can't reach its rules service right now.");
       });
     return () => {
       mounted = false;
@@ -584,7 +585,7 @@ export default function App() {
       const limit = Math.max(1, Math.min(127, Number(crossCheckLimit) || 10));
       setCrossCheck(await runLlmCrossCheck({ limit }));
     } catch (error) {
-      setCrossCheckError(error instanceof Error ? error.message : "Cross-check run failed.");
+      setCrossCheckError(friendlyAiError(error, "The AI cross-check"));
     } finally {
       setCrossCheckLoading(false);
     }
@@ -641,19 +642,17 @@ export default function App() {
 
         {catalogError && (
           <div className="notice error-notice">
-            <strong>API connection issue</strong>
+            <strong>TAARR isn't connected</strong>
             <p>{catalogError}</p>
-            <span>Start the backend with <code>uvicorn taarr.api:app --reload</code> from the repository root.</span>
           </div>
         )}
 
         {health && !health.policy_configured && (
           <div className="notice policy-notice">
-            <strong>Resolver policy needs an explicit decision</strong>
+            <strong>Checks are switched off for now</strong>
             <p>
-              The Build Plan and Review Paper disagree on the no-in-force-version and missing-fact
-              ordering cases. Query resolution is disabled until those policy variables are set in
-              the backend <code>.env</code>; no default has been silently chosen.
+              The rules engine on this copy of TAARR hasn&apos;t been set up yet, so it can&apos;t
+              decide which rules apply. You can still browse the clauses.
             </p>
           </div>
         )}
@@ -667,8 +666,7 @@ export default function App() {
 
         {view === "checklist" && (
           <Checklist
-            geminiConfigured={Boolean(health?.gemini_api_key_configured)}
-            modelName={health?.gemini_model}
+            geminiConfigured={health ? Boolean(health.gemini_api_key_configured) : true}
           />
         )}
 
@@ -682,7 +680,7 @@ export default function App() {
               </div>
               <div className="policy-indicator">
                 <span className={health?.policy_configured ? "status-dot green" : "status-dot amber"} />
-                {health?.policy_configured ? "Policy configured" : "Policy not configured"}
+                {health?.policy_configured ? "Rules engine ready" : "Rules engine not set up"}
               </div>
             </div>
 
@@ -947,11 +945,11 @@ export default function App() {
           <section className="workspace">
             <div className="workspace-heading">
               <div>
-                <div className="eyebrow">INDEPENDENT BASELINE &middot; B6</div>
+                <div className="eyebrow">INDEPENDENT CHECK</div>
                 <h2>AI cross-check</h2>
                 <p>
-                  Ask Gemini to read the same clause text and entity facts on its own, without ever
-                  seeing TAARR&apos;s answer, then compare its outcome against the gold label.
+                  An AI model reads the same clause and facts on its own, without seeing
+                  TAARR&apos;s answer. We then compare its answer with the verified one.
                 </p>
               </div>
             </div>
@@ -959,32 +957,23 @@ export default function App() {
             <div className="notice policy-notice">
               <strong>What this does and does not prove</strong>
               <p>
-                TAARR&apos;s own outcome always comes from the deterministic resolver — this screen
-                never changes it. Gemini is given only the clause text, the entity facts and the
-                date, and answers independently. Agreement with the gold label is a useful, fast
-                signal, but it is <em>not</em> a substitute for the project&apos;s required human
-                two-person verification (see <code>docs/ANNOTATION_PROTOCOL.md</code>). An LLM can
-                misread a clause or be inconsistent across runs.
+                TAARR&apos;s own answers always come from its rules engine, and this page never
+                changes them. When the AI agrees with the verified answers, that is a quick, useful
+                sign. It doesn&apos;t replace the two-person human check, because an AI can misread
+                a clause or answer differently from one run to the next.
               </p>
             </div>
 
             <div className="query-layout">
               <form className="query-form" onSubmit={handleCrossCheck}>
-                <div className="notice info-notice">
-                  <strong>Key and model come from your .env file</strong>
-                  <p>
-                    Put <code>GEMINI_API_KEY=...</code> and <code>GEMINI_MODEL=...</code> in the{" "}
-                    <code>.env</code> file in the project folder. It is re-read on every click, so a
-                    model change needs no restart.
-                    {health?.gemini_model ? <> Model at page load: <code>{health.gemini_model}</code>.</> : null}
-                  </p>
-                </div>
-                <p className="form-footnote">
-                  One click is <strong>one</strong> Gemini request, however many items you check:
-                  every item is sent together in a single call.
-                </p>
+                {health && !health.gemini_api_key_configured && (
+                  <div className="notice info-notice">
+                    <strong>The AI cross-check is switched off</strong>
+                    <p>It isn&apos;t set up on this copy of TAARR yet, so it can&apos;t run for now.</p>
+                  </div>
+                )}
                 <label className="field-label" htmlFor="crosscheck-limit">
-                  How many gold items to check (1–127)
+                  How many verified questions to check (1–127)
                 </label>
                 <input
                   id="crosscheck-limit"
@@ -997,10 +986,10 @@ export default function App() {
                 <button
                   className="primary-button"
                   type="submit"
-                  disabled={crossCheckLoading}
+                  disabled={crossCheckLoading || (health !== null && !health.gemini_api_key_configured)}
                 >
                   {crossCheckLoading ? (
-                    <><span className="spinner" /> Asking Gemini (1 request)…</>
+                    <><span className="spinner" /> Checking…</>
                   ) : (
                     <>Run cross-check <span>→</span></>
                   )}
@@ -1010,14 +999,13 @@ export default function App() {
               <div className="results-panel">
                 <div className="results-topline">
                   <div>
-                    <div className="eyebrow">AGREEMENT WITH GOLD</div>
-                    <h3>{crossCheck ? `${crossCheck.n} item(s) checked` : "Results appear here"}</h3>
+                    <div className="eyebrow">AGREEMENT WITH VERIFIED ANSWERS</div>
+                    <h3>
+                      {crossCheck
+                        ? `${crossCheck.n} question${crossCheck.n === 1 ? "" : "s"} checked`
+                        : "Results appear here"}
+                    </h3>
                   </div>
-                  {crossCheck && (
-                    <span className="date-chip">
-                      Model: {crossCheck.model} · {crossCheck.api_calls ?? 1} API call
-                    </span>
-                  )}
                 </div>
 
                 {crossCheckError && (
@@ -1032,8 +1020,8 @@ export default function App() {
                     <div className="empty-icon">⇄</div>
                     <h3>Two independent readers, one clause</h3>
                     <p>
-                      Run the check to see how often an independent language model agrees with
-                      TAARR&apos;s gold-verified answers. It uses one Gemini request per click.
+                      Run the check to see how often an AI model, reading on its own, agrees with
+                      TAARR&apos;s verified answers.
                     </p>
                   </div>
                 )}
@@ -1057,25 +1045,24 @@ export default function App() {
                             : crossCheck.agreement_with_gold.macro_f1.toFixed(3)
                         }
                       />
-                      <Metric label="Items checked" value={crossCheck.n} />
+                      <Metric label="Questions checked" value={crossCheck.n} />
                       <Metric
-                        label="Unparseable responses"
+                        label="Answers it couldn't read"
                         value={crossCheck.agreement_with_gold.dropped_predictions}
                       />
                     </div>
-                    <div className="notice info-notice">{crossCheck.notice}</div>
                     <div className="benchmark-table-wrap">
                       <table className="benchmark-table">
                         <thead>
-                          <tr><th>Item</th><th>Gold</th><th>Gemini</th><th>Agrees</th></tr>
+                          <tr><th>Question</th><th>Verified answer</th><th>AI answer</th><th>Agrees</th></tr>
                         </thead>
                         <tbody>
                           {crossCheck.items.map((item) => (
                             <tr key={item.benchmark_item_id}>
                               <td>{item.benchmark_item_id}</td>
                               <td>{item.gold_outcome}</td>
-                              <td title={item.error ?? item.llm_raw_text}>
-                                {item.llm_outcome ?? (item.error ? "Error" : "Unparsed")}
+                              <td>
+                                {item.llm_outcome ?? (item.error ? "No answer" : "Couldn't read")}
                               </td>
                               <td>{item.agrees_with_gold ? "Yes" : "No"}</td>
                             </tr>

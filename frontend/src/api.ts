@@ -13,6 +13,31 @@ import type {
 
 const API_BASE = (import.meta.env.VITE_TAARR_API_BASE_URL as string | undefined) ?? "";
 
+/** An error from the TAARR service, with a message that is safe to show on screen. */
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+const UNREACHABLE_MESSAGE = "TAARR can't reach its rules service right now. Please try again in a moment.";
+const NOT_SET_UP_MESSAGE = "The rules engine isn't set up on this copy of TAARR yet, so checks can't run.";
+
+/** A plain message for a failed AI step (autofill or the AI cross-check). */
+export function friendlyAiError(error: unknown, feature: string): string {
+  if (error instanceof ApiError) {
+    if (error.status === 0) return UNREACHABLE_MESSAGE;
+    if (error.status === 422) return `${feature} isn't switched on for this copy of TAARR.`;
+    if (error.status === 502 || error.status === 504) {
+      return "The AI service didn't give an answer. Please try again in a minute.";
+    }
+  }
+  return `${feature} couldn't finish. Please try again in a minute.`;
+}
+
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
@@ -25,11 +50,12 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
       },
     });
   } catch {
-    throw new Error("TAARR API is unreachable. Start the FastAPI backend on port 8000.");
+    throw new ApiError(UNREACHABLE_MESSAGE, 0);
   }
 
   const payload: unknown = await response.json().catch(() => ({}));
   if (!response.ok) {
+    if (response.status === 503) throw new ApiError(NOT_SET_UP_MESSAGE, 503);
     const maybeObject = payload as { detail?: unknown };
     const detail = maybeObject?.detail;
     const message =
@@ -38,7 +64,7 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
         : detail !== undefined
           ? JSON.stringify(detail)
           : `Request failed with HTTP ${response.status}`;
-    throw new Error(message);
+    throw new ApiError(message, response.status);
   }
   return payload as T;
 }

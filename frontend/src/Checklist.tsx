@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { extractFacts, getClause, listFacts, runChecklist } from "./api";
+import { extractFacts, friendlyAiError, getClause, listFacts, runChecklist } from "./api";
 import type {
   ChecklistBucket,
   ChecklistNextQuestion,
@@ -474,10 +474,8 @@ function CircularBrowser({ rows, onOpen }: { rows: Row[]; onOpen: (id: string) =
 
 export default function Checklist({
   geminiConfigured,
-  modelName,
 }: {
   geminiConfigured: boolean;
-  modelName?: string;
 }) {
   const [facts, setFacts] = useState<FactDefinition[]>([]);
   const [groupLabels, setGroupLabels] = useState<Record<string, string>>({});
@@ -494,7 +492,6 @@ export default function Checklist({
   const [extracting, setExtracting] = useState(false);
   const [extractError, setExtractError] = useState("");
   const [extractNote, setExtractNote] = useState("");
-  const [usedModel, setUsedModel] = useState("");
 
   const [result, setResult] = useState<ChecklistResponse | null>(null);
   const [running, setRunning] = useState(false);
@@ -591,9 +588,7 @@ export default function Checklist({
     setExtractError("");
     setExtractNote("");
     try {
-      // One click = one Gemini request. Key and model are read from .env on the server.
       const payload = await extractFacts({ description: text });
-      if (payload.model) setUsedModel(payload.model);
       setAnswers((prior) => ({ ...prior, ...(payload.facts as Answers) }));
       setEvidence((prior) => ({ ...prior, ...payload.evidence }));
       const filled = Object.keys(payload.facts).length;
@@ -604,7 +599,7 @@ export default function Checklist({
       );
       setStep(2);
     } catch (error) {
-      setExtractError(error instanceof Error ? error.message : "Autofill could not be completed.");
+      setExtractError(friendlyAiError(error, "Autofill"));
     } finally {
       setExtracting(false);
     }
@@ -871,11 +866,10 @@ export default function Checklist({
 
               {!geminiConfigured && (
                 <div className="notice info-notice">
-                  <strong>Autofill needs a Gemini key in your .env file</strong>
+                  <strong>Autofill is switched off</strong>
                   <p>
-                    Add <code>GEMINI_API_KEY=...</code> and <code>GEMINI_MODEL=...</code> to the{" "}
-                    <code>.env</code> file in the project folder and save it — no restart needed. Or
-                    answer the questions yourself.
+                    It isn&apos;t set up on this copy of TAARR yet. You can answer the questions
+                    yourself, and the result is exactly the same.
                   </p>
                 </div>
               )}
@@ -892,7 +886,7 @@ export default function Checklist({
                 <button
                   type="button"
                   className="primary-button"
-                  disabled={extracting}
+                  disabled={extracting || !geminiConfigured}
                   onClick={() => void handleExtract()}
                 >
                   {extracting ? <span className="spinner" /> : null}
@@ -905,9 +899,7 @@ export default function Checklist({
               </div>
               <p className="form-footnote">
                 Autofill only fills in answers your text clearly states, quoting you for each one. It
-                never decides whether a rule applies — the rule engine does. One click is one Gemini
-                request.
-                {usedModel || modelName ? <> Model: <code>{usedModel || modelName}</code>.</> : null}
+                never decides whether a rule applies — the rule engine does.
               </p>
             </div>
           )}
