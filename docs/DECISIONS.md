@@ -682,3 +682,17 @@ D-001 and D-003 are decided as above. D-002 and D-004 are preserved as drafting/
   or treat the empty `Conflict` class and its documented 5-candidate search trail as a reportable
   finding in its own right — which is a legitimate position for a research prototype to take,
   and the one the project's own spec points toward.
+
+## D-029: the 18 SEBI LODR obligations promoted to `gold_verified`; the 42 re-pointed RBI KYC obligations held back (2026-12-11)
+
+- **What happened:** after D-006 (the project owner's own source-text check of all 60 original obligations), a second person checked every obligation's stored `clause_text` against the official RBI/SEBI page on their own, without seeing the owner's answers. The project owner confirmed on 2026-12-11 that both checks were done individually.
+- **Second reviewer:** Aryan
+- **Date(s) of the second check:** 3 November 2026, as reported by the project owner
+- **How it was done:** each rule was checked by opening its official RBI/SEBI rules page and comparing it with the stored record. No written record of the answers was kept.
+- **Disagreements and how they were settled:** none reported by Aryan
+- **What changed:** the top-level `verification_status` of the 18 SEBI LODR records in `data/obligations/obligations.jsonl` moves from `source_text_human_confirmed` to `gold_verified`.
+- **What did not change, and why (owner decision, 2026-12-11):** the 42 RBI KYC records stay `source_text_human_confirmed`. Their `clause_text` was two-person checked on 3 November 2026 against the 2016 KYC Master Direction. On 22 November 2026, D-020 and D-021 re-pointed them to the Reserve Bank of India (Commercial Banks – Know Your Customer) Directions, 2025 (`id=13141`) and replaced every `clause_id` with a 2025 paragraph number found by an automated reading of the new text. Neither human reviewer has checked those 2025 clause numbers, so the owner chose not to mark these records `gold_verified` until they have. The three obligations added in D-019, D-022 and D-023 also stay `source_text_human_confirmed`; D-024 records that they were marked human-confirmed by owner override without an actual check. The two exemption relations that carry their own `verification_status` are unchanged.
+- **What would clear it:** both reviewers, separately, open the 2025 Commercial Banks KYC Directions and confirm for each of the 42 records that the paragraph in its `clause_id` says what its `clause_text` says (D-021's mapping script, `scripts/renumber_kyc_clauses_d021.py`, lists old and new numbers). D-021's own side finding should be settled at the same time: `RBI-KYC-P38E-DUE-NOTICES` and `RBI-KYC-PARA38-ADVANCE-INTIMATION-COUNT` now both point at paragraph 42(7). Record the dates and any disagreements in a new entry and then promote the records.
+- **Known issue:** RBI notification RBI/2025-26/101, dated 28 November 2025, repealed the 2016 KYC Master Direction (DBR.AML.BC.No.81/14.01.001/2015-16). See `docs/DATA_CURRENCY_ALERT.md`.
+- **Numbering note:** an earlier, unmerged draft of this entry was numbered D-011 against `main`; it is renumbered D-029 because this branch already uses D-011 for the metrics transparency fix.
+- **Consequences:** `python -m taarr.provenance_audit` still reports `GOLD_VERSION_NOT_VERIFIED` for each gold benchmark item that cites a KYC record, and exits with an error, so that CI step keeps failing until the KYC check above is done. Gold items that cite only SEBI records pass the audit. Benchmark items, gold labels and evaluation results are unchanged.
