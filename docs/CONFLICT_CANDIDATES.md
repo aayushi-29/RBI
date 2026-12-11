@@ -339,3 +339,13 @@ resolving them, which is the strongest possible form of "not a Conflict" under D
 absence of evidence, but a documented resolution. Per `docs/DATASET_SPEC.md` rule 8 and
 `README.md`'s explicit instruction not to invent Conflict examples, this pattern is reported
 as-is rather than papered over.
+
+## Candidates 6 to 8 (checked 2026-12-11, none found)
+
+Checked at the owner's request to find a real Conflict and verify it before bringing it to her. AI web research (search results and page summaries), not a word-for-word human reading.
+
+- **Candidate 6: SEBI LODR regulation 17(1C) shareholder approval vs. government appointment of directors at listed public sector banks.** Regulation 17(1C) requires shareholder approval of a board appointment at the next general meeting or within three months. Bank of Baroda asked SEBI how this sits with government-appointed directors. SEBI's informal guidance (reported 6 April 2023, Business Standard) says the Banking Companies (Acquisition and Transfer of Undertakings) Act has no provision on shareholder approval, so complying with LODR does not breach it, and that where the two are inconsistent regulation 17(1C) applies to banks. That is a stated precedence rule, so not a Conflict.
+- **Candidate 7: RBI divergence disclosure in annual notes vs. SEBI's 24-hour disclosure.** SEBI circular of 31 October 2019 requires listed banks to disclose RBI-assessed divergences in asset classification and provisioning, above RBI's thresholds and in RBI's format, within 24 hours of receiving the Risk Assessment Report. RBI requires the same disclosure in the Notes to Accounts. Both duties can be met together (SEBI only brings the timing forward), so not a Conflict.
+- **Candidate 8: SEBI LODR regulation 15(2)(a) small-company exemption vs. regulation 17(1)(c) "top 2000" board size.** A listed company with paid-up equity capital up to ₹10 crore and net worth up to ₹25 crore is exempt from regulations 17 to 27 under 15(2)(a), even if its market capitalisation puts it in the top 2000. Regulation 15(2) names regulation 17 directly ("shall not apply"), so the exemption wins inside one instrument. Not a Conflict. **Side finding:** the catalog does not model the 15(2)(a) exemption on any regulation 17 rule, so TAARR would call these rules Applicable for such a company. Text read from a mirror (`ca2013.com/lodr-regulation-15/`), not the SEBI PDF; left for the owner.
+
+**Running pattern:** eight candidates, none a genuine Conflict. Each time, either the two duties can be met together or one text states which one wins.
