@@ -47,7 +47,7 @@ layer has since been built on top of the engine:
   official documents.
 - **Real evaluation numbers:** n=127, accuracy=1.0, macro F1=0.75 (four-class:
   Applicable, Not applicable, Indeterminate, Conflict).
-- **242 automated tests** across 14 test files, all passing; `ruff` clean.
+- **263 automated tests** across 13 test files, all passing; `ruff` clean.
 - **Circularity caveat:** the 100% accuracy reflects internal consistency, not
   proven real-world correctness — the benchmark's expected outcomes were derived
   from the same resolver being evaluated. Breaking this circularity (independent
@@ -56,9 +56,9 @@ layer has since been built on top of the engine:
   through D-009) for the full decision trail.
 - **Guided "Check my rules" flow** (new): a non-expert describes their
   organisation in plain English, confirms a short list of answers, and gets a
-  plain-English checklist of which of the 60 obligations apply — each one
+  plain-English checklist of which of the 63 obligations apply — each one
   linked to its official circular and to the exact clause text. Built from a
-  **closed 43-fact registry** (31 RBI-only, 12 SEBI-only, no overlap; a test
+  **closed 50-fact registry** (36 RBI-only, 14 SEBI-only, no overlap; a test
   enforces that the registry always matches exactly what the obligations use).
   A **circular browser** lets a user instead start from the RBI KYC Master
   Direction or the SEBI LODR Regulations and open any of their rules directly.
@@ -174,7 +174,7 @@ npm run dev
 
 Open http://localhost:5173. Vite proxies `/api` and `/health` to the backend on port 8000. Use Node.js 22 for the frontend toolchain.
 
-The UI opens on **Check my rules**, the guided flow for someone who does not know the rule book. The other tabs are the reasoning console, clause/version explorer, gold-only benchmark dashboard and AI cross-check. All 60 obligations are `source_text_human_confirmed` and the benchmark dashboard shows real evaluation results (n=127, accuracy=1.0, macro F1=0.75).
+The UI opens on **Check my rules**, the guided flow for someone who does not know the rule book. The other tabs are the reasoning console, clause/version explorer, gold-only benchmark dashboard and AI cross-check. All 63 obligations are `gold_verified` (see D-029, D-031 and D-033) and the benchmark dashboard shows real evaluation results (n=127, accuracy=1.0, macro F1=0.75).
 
 ### Check my rules (guided flow)
 
@@ -183,20 +183,22 @@ Two ways in, both leading to the same rule dialog:
 - **Describe my organisation** (default): a 3-step guided flow.
   1. **Describe** your organisation in plain English, pick the date to check
      against, and choose RBI, SEBI or both. Optionally press *Autofill the
-     answers*: Gemini sees only the closed list of 43 facts the catalogue can
+     answers*: Gemini sees only the closed list of 50 facts the catalogue can
      test, may return nothing else, and must quote your own words for every
      answer; the server re-checks every value and drops anything
      unsupported. Gemini never decides applicability — one click is one API
      call either way.
   2. **Confirm answers** — only the answers found in your text plus the 6
-     questions that would settle the most rules; the full 43-question list is
+     questions that would settle the most rules; the full 50-question list is
      one click away. Each control is Yes/No/Not sure, a choice list, or a
      number box. An unanswered question stays unknown, never assumed false.
   3. **Your checklist** — leads with *Apply to you*; rules that only apply in
      a particular situation (e.g. a trust customer, a foreign student) are
      grouped together with their own questions so they don't clutter the main
-     list; anything ruled out is folded away. Every row opens a dialog with
-     the plain-English result, the exact question(s) that decide it (answer
+     list; anything ruled out is folded away. Rules with no version recorded
+     for the chosen date are listed apart, under *No rule recorded for this
+     date*, because a missing record is not the same as "does not apply".
+     Every row opens a dialog with the plain-English result, the exact question(s) that decide it (answer
      them right there), the official clause text, and a button to the
      official circular. Also: a plain-text download.
 - **Browse circulars and rules**: pick the RBI KYC Master Direction or the

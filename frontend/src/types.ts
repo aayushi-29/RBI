@@ -12,6 +12,7 @@ export interface HealthResponse {
     obligations: number;
     versions: number;
     clauses: number;
+    facts?: number;
   };
 }
 
@@ -179,6 +180,7 @@ export type ChecklistBucket =
   | "does_not_apply"
   | "need_more_info"
   | "conflict"
+  | "not_in_force"
   | "dropped";
 
 export interface ChecklistNextQuestion extends FactDefinition {

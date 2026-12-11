@@ -35,6 +35,22 @@ def client():
     )
 
 
+@pytest.fixture
+def na_client():
+    """The shipped policy: a rule with no version in force reads as Not applicable."""
+    return TestClient(
+        create_app(
+            catalog=load_catalog("data/obligations/obligations.jsonl"),
+            benchmark_path="data/benchmark/benchmark.jsonl",
+            resolver_policy=ResolverPolicy(
+                no_version=NoVersionPolicy.NOT_APPLICABLE,
+                missing_facts=MissingFactsPolicy.KLEENE,
+                unknown_precedence=UnknownPrecedencePolicy.DEFINITIVE_RULES_FIRST,
+            ),
+        )
+    )
+
+
 def test_health_reports_catalog_and_configured_policy(client):
     response = client.get("/api/v1/health")
     assert response.status_code == 200
@@ -284,6 +300,74 @@ def test_checklist_metadata_comes_from_version_in_force():
     new = {"version_id": "v2", "effective_from": "2025-11-28", "effective_to": None, "clause_id": "new"}
     assert _record_in_force([old, new], date(2025, 7, 1))["clause_id"] == "old"
     assert _record_in_force([old, new], date(2026, 1, 1))["clause_id"] == "new"
-    # Before any version starts, fall back to the newest record.
-    assert _record_in_force([old, new], date(2010, 1, 1))["clause_id"] == "new"
+    # Before any version starts, show the first one to start, so "starts on" is right.
+    assert _record_in_force([old, new], date(2010, 1, 1))["clause_id"] == "old"
+    # After every version has ended, show the newest one.
+    assert _record_in_force([old], date(2026, 1, 1))["clause_id"] == "old"
+    ended = {"version_id": "v3", "effective_from": "2020-01-01", "effective_to": "2021-01-01", "clause_id": "x"}
+    assert _record_in_force([old, ended], date(2026, 1, 1))["clause_id"] == "x"
     assert _record_in_force([], date(2026, 1, 1)) == {}
+
+
+def test_health_reports_fact_count(client):
+    body = client.get("/api/v1/health").json()
+    assert body["catalog"]["facts"] == len(client.get("/api/v1/facts").json()["facts"])
+
+
+def test_checklist_keeps_rules_not_in_force_apart_from_ruled_out(na_client):
+    """A date before a rule's recorded start is not the same as "your answers rule it out"."""
+    client = na_client
+    body = client.post("/api/v1/checklist", json={
+        "entity_profile": {"is_nbfc": True, "nbfc_has_customer_interface": False},
+        "reference_date": "2026-01-15", "regulator": "RBI",
+    }).json()
+    ruled_out = {row["obligation_id"] for row in body["groups"]["does_not_apply"]}
+    assert "RBI-NBFC-PARA12-LOAN-APP-ACKNOWLEDGEMENT" in ruled_out
+
+    early = client.post("/api/v1/checklist", json={
+        "entity_profile": {"is_nbfc": True, "nbfc_has_customer_interface": True},
+        "reference_date": "2025-11-27", "regulator": "RBI",
+    }).json()
+    not_in_force = {row["obligation_id"]: row for row in early["groups"]["not_in_force"]}
+    assert "RBI-NBFC-PARA12-LOAN-APP-ACKNOWLEDGEMENT" in not_in_force
+    assert all(row["version_id"] is None for row in early["groups"]["not_in_force"])
+    assert not any(row["version_id"] is None for row in early["groups"]["does_not_apply"])
+    assert early["counts"]["not_in_force"] == len(early["groups"]["not_in_force"])
+
+
+def test_checklist_shows_the_first_version_to_start_for_an_early_date(na_client):
+    body = na_client.post("/api/v1/checklist", json={
+        "entity_profile": {}, "reference_date": "2017-11-06", "regulator": "RBI",
+    }).json()
+    rows = {row["obligation_id"]: row for row in body["groups"]["not_in_force"]}
+    fema = rows["RBI-FEMA-FCGPR-REPORTING-TIMELINE"]
+    assert fema["effective_from"] == "2017-11-07"
+    assert fema["instrument_id"] == "RBI-FEMA-20R-2017"
+
+
+@pytest.mark.parametrize("profile", [
+    {"is_nbfc": "yes"},
+    {"is_nbfc": 1},
+    {"paid_up_equity_capital_crore": "abc"},
+    {"paid_up_equity_capital_crore": True},
+    {"risk_category": "extreme"},
+])
+def test_checklist_and_query_reject_answers_of_the_wrong_type(client, profile):
+    checklist = client.post("/api/v1/checklist", json={"entity_profile": profile, "reference_date": "2026-01-15"})
+    assert checklist.status_code == 422
+    assert next(iter(profile)) in str(checklist.json()["detail"]["errors"])
+    query = client.post("/api/v1/query", json={
+        "query": "loan application", "entity_profile": profile, "reference_date": "2026-01-15",
+    })
+    assert query.status_code == 422
+
+
+def test_checklist_accepts_well_typed_and_not_sure_answers(client):
+    response = client.post("/api/v1/checklist", json={
+        "entity_profile": {
+            "is_nbfc": True, "nbfc_has_customer_interface": None,
+            "paid_up_equity_capital_crore": 12.5, "director_age": 70, "risk_category": "high",
+        },
+        "reference_date": "2026-01-15",
+    })
+    assert response.status_code == 200

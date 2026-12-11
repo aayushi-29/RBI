@@ -277,7 +277,7 @@ export default function App() {
           </div>
           <div className="hero-stats">
             <div><strong>{health?.catalog.obligations ?? "—"}</strong><span>Obligations loaded</span></div>
-            <div><strong>43</strong><span>Plain questions</span></div>
+            <div><strong>{health?.catalog.facts ?? "—"}</strong><span>Plain questions</span></div>
             <div><strong>4</strong><span>Decision outcomes</span></div>
           </div>
         </section>

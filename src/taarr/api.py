@@ -11,6 +11,7 @@ unresolved Build Plan / Review Paper differences from becoming silent defaults.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 from datetime import date
@@ -150,8 +151,47 @@ def _record_in_force(records: list[dict[str, Any]], reference_date: Any) -> dict
         if str(item.get("effective_from", "")) <= on
         and (not item.get("effective_to") or on < str(item.get("effective_to")))
     ]
-    pool = in_force or records
-    return max(pool, key=lambda item: str(item.get("effective_from", "")))
+    if in_force:
+        return max(in_force, key=lambda item: str(item.get("effective_from", "")))
+    # Nothing in force: show the next version to start, so "starts on" is right
+    # for an early date, or the newest one if every version has already ended.
+    upcoming = [item for item in records if str(item.get("effective_from", "")) > on]
+    if upcoming:
+        return min(upcoming, key=lambda item: str(item.get("effective_from", "")))
+    return max(records, key=lambda item: str(item.get("effective_from", "")))
+
+
+def _profile_type_errors(profile: dict[str, Any], registry: Any) -> list[str]:
+    """Answers whose type does not match the fact registry.
+
+    The resolver compares values as given, so a text "yes" for a yes/no fact
+    would silently count as no. Reject it instead. Unknown keys and None
+    (meaning "not sure") are left alone.
+    """
+    errors: list[str] = []
+    for key, value in profile.items():
+        fact = registry.facts.get(key)
+        if fact is None or value is None:
+            continue
+        kind = fact.get("type")
+        if kind == "boolean" and not isinstance(value, bool):
+            errors.append(f"{key} must be true or false, got {value!r}")
+        elif kind == "number" and (
+            isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value)
+        ):
+            errors.append(f"{key} must be a number, got {value!r}")
+        elif kind == "enum" and value not in (fact.get("values") or []):
+            errors.append(f"{key} must be one of {fact.get('values')}, got {value!r}")
+    return errors
+
+
+def _reject_bad_profile(profile: dict[str, Any], registry: Any) -> None:
+    errors = _profile_type_errors(profile, registry)
+    if errors:
+        raise HTTPException(
+            status_code=422,
+            detail={"message": "Some answers have the wrong type.", "errors": errors},
+        )
 
 
 def _decisive_facts(record: dict[str, Any]) -> list[str]:
@@ -338,6 +378,7 @@ def create_app(
                 "obligations": app.state.catalog.obligation_count,
                 "versions": app.state.catalog.version_count,
                 "clauses": app.state.catalog.clause_count,
+                "facts": len(app.state.fact_registry.facts),
             },
         }
 
@@ -407,6 +448,7 @@ def create_app(
                 status_code=503,
                 detail=POLICY_NOT_CONFIGURED_DETAIL,
             )
+        _reject_bad_profile(request.entity_profile, app.state.fact_registry)
 
         if request.obligation_ids is not None:
             unknown_ids = [
@@ -616,8 +658,10 @@ def create_app(
 
         catalog = app.state.catalog
         registry = app.state.fact_registry
+        _reject_bad_profile(request.entity_profile, registry)
         groups: dict[str, list[dict[str, Any]]] = {
-            "applies": [], "does_not_apply": [], "need_more_info": [], "conflict": [], "dropped": [],
+            "applies": [], "does_not_apply": [], "need_more_info": [], "conflict": [],
+            "not_in_force": [], "dropped": [],
         }
         blockers: dict[str, list[str]] = {}
 
@@ -680,6 +724,10 @@ def create_app(
                 "Indeterminate": "need_more_info",
                 "Conflict": "conflict",
             }[payload["outcome"]]
+            if bucket == "does_not_apply" and payload["version_id"] is None:
+                # No version of the rule is recorded for this date. That is not the
+                # same as "your answers rule it out", so keep it apart.
+                bucket = "not_in_force"
             groups[bucket].append(row)
 
         # Show the rules that are closest to being settled first.

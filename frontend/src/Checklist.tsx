@@ -102,13 +102,14 @@ function verdict(row: Row, referenceDate: string): { label: string; tone: string
       text: "Two rules point in opposite directions for your answers.",
     };
   }
-  if (row.bucket === "dropped" || /no recorded version/i.test(row.reason)) {
+  if (row.bucket === "not_in_force" || row.bucket === "dropped" || /no recorded version/i.test(row.reason)) {
     return {
-      label: "Not in force on this date",
+      label: "No rule recorded for this date",
       tone: "no",
-      text: row.effective_from
-        ? `This rule starts on ${niceDate(row.effective_from)}. Pick a later date to include it.`
-        : "No version of this rule was in force on the date you picked.",
+      text:
+        row.effective_from && row.effective_from > referenceDate
+          ? `TAARR's record of this rule starts on ${niceDate(row.effective_from)}, so it can't say whether the rule applied on ${niceDate(referenceDate)}. Pick a later date to include it.`
+          : `No version of this rule is recorded for ${niceDate(referenceDate)}, so TAARR can't say whether it applied.`,
     };
   }
   return {
@@ -622,7 +623,8 @@ export default function Checklist({
       ["Applies to you", bucketRows("applies")],
       ["Depends on your situation", bucketRows("need_more_info")],
       ["Needs a human decision", bucketRows("conflict")],
-      ["Does not apply", bucketRows("does_not_apply", "dropped")],
+      ["Does not apply", bucketRows("does_not_apply")],
+      ["No rule recorded for this date", bucketRows("not_in_force", "dropped")],
     ];
     const lines = [
       "TAARR checklist",
@@ -651,7 +653,8 @@ export default function Checklist({
   const applies = bucketRows("applies");
   const depends = bucketRows("need_more_info");
   const conflict = bucketRows("conflict");
-  const notApplies = bucketRows("does_not_apply", "dropped");
+  const notApplies = bucketRows("does_not_apply");
+  const notRecorded = bucketRows("not_in_force", "dropped");
   const foundKeys = Object.keys(evidence).filter((key) => key in answers);
   const usefulQuestions = nextQuestions.slice(0, TOP_QUESTIONS);
 
@@ -986,6 +989,11 @@ export default function Checklist({
                     <strong>{applies.length}</strong> rule{applies.length === 1 ? "" : "s"} apply to you on{" "}
                     {niceDate(referenceDate)}.{" "}
                     {depends.length > 0 && <>{depends.length} more depend on your situation. </>}
+                    {notRecorded.length > 0 && (
+                      <>
+                        {notRecorded.length} {notRecorded.length === 1 ? "has" : "have"} no record for this date.{" "}
+                      </>
+                    )}
                     {running && <span className="cl-updating-inline">Updating…</span>}
                   </p>
 
@@ -1002,6 +1010,12 @@ export default function Checklist({
                       <strong>{notApplies.length}</strong>
                       <span>Do not apply</span>
                     </div>
+                    {notRecorded.length > 0 && (
+                      <div className="cl-tile no">
+                        <strong>{notRecorded.length}</strong>
+                        <span>No record for this date</span>
+                      </div>
+                    )}
                     {conflict.length > 0 && (
                       <div className="cl-tile conflict">
                         <strong>{conflict.length}</strong>
@@ -1088,6 +1102,19 @@ export default function Checklist({
                       <details className="cl-details">
                         <summary>Do not apply to you ({notApplies.length})</summary>
                         {renderRuleList(notApplies, "no")}
+                      </details>
+                    </div>
+                  )}
+
+                  {notRecorded.length > 0 && (
+                    <div className="cl-bucket no">
+                      <details className="cl-details">
+                        <summary>No rule recorded for this date ({notRecorded.length})</summary>
+                        <p className="form-footnote">
+                          TAARR has no version of these rules for {niceDate(referenceDate)}. That does not mean
+                          they did not apply. Pick a later date, or check the source yourself.
+                        </p>
+                        {renderRuleList(notRecorded, "not_recorded")}
                       </details>
                     </div>
                   )}
